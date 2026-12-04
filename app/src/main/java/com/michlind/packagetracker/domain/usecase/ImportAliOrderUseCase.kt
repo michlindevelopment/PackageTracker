@@ -1,6 +1,7 @@
 package com.michlind.packagetracker.domain.usecase
 
 import android.util.Log
+import com.michlind.packagetracker.domain.model.ALI_EDITED_ORDER_PREFIX
 import com.michlind.packagetracker.domain.model.AliImportMode
 import com.michlind.packagetracker.domain.model.AliOrderImport
 import com.michlind.packagetracker.domain.model.ImportResult
@@ -23,6 +24,12 @@ private fun isNotYetShipped(statusText: String?): Boolean {
 
 private fun isReceivedStatus(statusText: String?): Boolean =
     (statusText ?: "").lowercase().contains("complet")
+
+// "Cancelled" / "Order closed": the order will never ship.
+private fun isCancelledStatus(statusText: String?): Boolean {
+    val s = (statusText ?: "").lowercase()
+    return s.contains("cancel") || Regex("(^|[^a-z])closed([^a-z]|$)").containsMatchIn(s)
+}
 
 class ImportAliOrderUseCase @Inject constructor(
     private val repository: PackageRepository,
@@ -48,10 +55,14 @@ class ImportAliOrderUseCase @Inject constructor(
         mode: AliImportMode = AliImportMode.Quick
     ): ImportResult {
         val externalId = "ali:${order.orderId}"
+        // A package the user edited keeps its order link under the "edited"
+        // prefix; it is still this order, not a new one.
         val existing = repository.getByExternalOrderId(externalId)
+            ?: repository.getByExternalOrderId("$ALI_EDITED_ORDER_PREFIX${order.orderId}")
         val tn = order.trackingNumber?.trim().orEmpty()
         val notYetShipped = isNotYetShipped(order.statusText)
         val received = isReceivedStatus(order.statusText)
+        val cancelled = isCancelledStatus(order.statusText)
 
         // All item thumbnails on the order card. Older scripts only sent the
         // first one (imageUrl), so fall back to that.
@@ -71,6 +82,24 @@ class ImportAliOrderUseCase @Inject constructor(
 
         return runCatching {
             when {
+                // A cancelled order is not a package. Never add one; drop the
+                // one we have if it never shipped and the user hasn't touched
+                // it (a manual edit clears the `ali:` prefix, a received mark
+                // keeps it).
+                cancelled -> {
+                    if (existing == null) {
+                        Log.d(TAG, "  -> SKIPPED (cancelled on AliExpress)")
+                        ImportResult.SKIPPED
+                    } else if (isRemovableAsCancelled(existing)) {
+                        removePackage(existing)
+                        Log.d(TAG, "  -> REMOVED id=${existing.id} (cancelled on AliExpress)")
+                        ImportResult.REMOVED
+                    } else {
+                        Log.d(TAG, "  -> SKIPPED (cancelled on AliExpress, but shipped or received)")
+                        ImportResult.SKIPPED
+                    }
+                }
+
                 existing == null -> {
                     val localPhoto = order.imageUrl?.let {
                         imageDownloader.download(it, fileBaseName = order.orderId)
@@ -91,6 +120,13 @@ class ImportAliOrderUseCase @Inject constructor(
                     val sibling = if (tn.isNotBlank()) {
                         repository.getFirstByTrackingNumber(tn)
                     } else null
+
+                    // Same tracking number = same physical parcel. If the user
+                    // already marked that parcel received, this order arrived
+                    // with it; adding it as active would make the parcel
+                    // reappear in the active list.
+                    val parcelReceivedAt = if (received) null
+                        else receivedParcelTime(tn, excludeId = null)
 
                     // ORDER_PLACED requires a tracking number — without one we'd
                     // have nothing to refresh against Cainiao. If the iframe scrape
@@ -119,7 +155,8 @@ class ImportAliOrderUseCase @Inject constructor(
                         lastEvent = sibling?.lastEvent,
                         events = sibling?.events ?: emptyList(),
                         lastUpdated = sibling?.lastUpdated ?: 0L,
-                        isReceived = received,
+                        isReceived = received || parcelReceivedAt != null,
+                        receivedAt = parcelReceivedAt ?: 0L,
                         createdAt = order.orderCreatedAt,
                         estimatedDeliveryTime = sibling?.estimatedDeliveryTime,
                         daysInTransit = sibling?.daysInTransit,
@@ -156,7 +193,7 @@ class ImportAliOrderUseCase @Inject constructor(
                 //  - fill in tracking number if the iframe scrape succeeded this time
                 //  - backfill name / image if a previous import didn't capture them
                 else -> {
-                    var updated = existing
+                    var updated: TrackedPackage = existing
                     val reasons = mutableListOf<String>()
 
                     if (received && !existing.isReceived) {
@@ -175,9 +212,9 @@ class ImportAliOrderUseCase @Inject constructor(
                     //  - Full Sync mode: also overwrite a non-blank TN if
                     //    AliExpress now reports a different value, but only
                     //    for orders that still carry an `ali:`-prefixed
-                    //    externalOrderId. The user's manual edits clear that
-                    //    prefix in AddEditViewModel.save(), so this path
-                    //    never touches anything the user typed by hand.
+                    //    externalOrderId. Typing a tracking number by hand
+                    //    swaps that prefix in AddEditViewModel.save(), so
+                    //    this path never touches anything the user typed.
                     val isAliOwned = (existing.externalOrderId ?: "")
                         .startsWith("ali:")
                     val incomingDiffers = tn.isNotBlank() &&
@@ -203,6 +240,15 @@ class ImportAliOrderUseCase @Inject constructor(
                             events = if (tnChanged) emptyList() else updated.events
                         )
                         reasons += if (wasBlank) "got tn" else "tn changed"
+                    }
+                    // The number this order just got may belong to a parcel
+                    // the user already marked received (another order in the
+                    // same shipment). Then this order arrived with it.
+                    if (shouldUpdateTn && !updated.isReceived) {
+                        receivedParcelTime(tn, excludeId = existing.id)?.let { at ->
+                            updated = updated.copy(isReceived = true, receivedAt = at)
+                            reasons += "parcel already received"
+                        }
                     }
                     if (existing.name.isBlank() && order.name.isNotBlank()) {
                         updated = updated.copy(name = order.name)
@@ -270,6 +316,19 @@ class ImportAliOrderUseCase @Inject constructor(
                         Log.d(TAG, "  -> SKIPPED (already imported, no change)")
                         ImportResult.SKIPPED
                     } else {
+                        // `existing` was read before the photo downloads
+                        // above, which can take seconds. Don't write a stale
+                        // "not received" over a mark the user made meanwhile.
+                        if (!updated.isReceived) {
+                            repository.getPackageById(existing.id)
+                                ?.takeIf { it.isReceived }
+                                ?.let { now ->
+                                    updated = updated.copy(
+                                        isReceived = true,
+                                        receivedAt = now.receivedAt
+                                    )
+                                }
+                        }
                         repository.updatePackage(updated)
                         // No inline carrier refresh on TN changes either —
                         // the trailing syncStatus picks them up. (This used
@@ -285,5 +344,70 @@ class ImportAliOrderUseCase @Inject constructor(
             Log.e(TAG, "  -> FAILED order=${order.orderId}", it)
             ImportResult.FAILED
         }
+    }
+
+    /**
+     * Deletes AliExpress "To Ship" packages whose order no longer appears in
+     * the import listing. An order cancelled before shipping leaves every
+     * tab we scrape, so the import never sees it again and its package would
+     * otherwise sit in To Ship forever.
+     *
+     * Only runs when [processingFullyListed] — the Processing tab was expanded
+     * to its last page — so a budget-capped or skipped tab can't make a live
+     * order look missing. A shipped order shows up in Processed and is in
+     * [seenOrderIds]; one that shipped past the Processed budget is the one
+     * known gap, so this deliberately requires a blank tracking number too.
+     *
+     * @return the ids of the deleted packages.
+     */
+    suspend fun removeVanishedNotYetSent(
+        seenOrderIds: Set<String>,
+        processingFullyListed: Boolean
+    ): List<Long> {
+        if (!processingFullyListed) {
+            Log.d(TAG, "vanished check skipped: Processing tab not fully listed")
+            return emptyList()
+        }
+        val candidates = runCatching { repository.getAliNotYetSentPackages() }
+            .getOrDefault(emptyList())
+        val vanished = candidates.filter { pkg ->
+            val orderId = pkg.externalOrderId.orEmpty().removePrefix("ali:")
+            orderId.isNotBlank() && orderId !in seenOrderIds && isRemovableAsCancelled(pkg)
+        }
+        Log.d(
+            TAG,
+            "vanished check: toShip=${candidates.size} listed=${seenOrderIds.size} " +
+                "vanished=${vanished.size}"
+        )
+        return vanished.mapNotNull { pkg ->
+            runCatching { removePackage(pkg) }
+                .onSuccess { Log.d(TAG, "  -> REMOVED id=${pkg.id} order=${pkg.externalOrderId} (vanished)") }
+                .onFailure { Log.e(TAG, "  -> failed to remove id=${pkg.id}", it) }
+                .map { pkg.id }
+                .getOrNull()
+        }
+    }
+
+    /**
+     * When every package already on [tn] is marked received, the time that
+     * parcel was received; otherwise null. Always null for a blank number,
+     * which identifies no parcel.
+     */
+    private suspend fun receivedParcelTime(tn: String, excludeId: Long?): Long? {
+        if (tn.isBlank()) return null
+        val others = repository.getPackagesByTrackingNumber(tn).filter { it.id != excludeId }
+        if (others.isEmpty() || others.any { !it.isReceived }) return null
+        return others.maxOf { it.receivedAt }
+    }
+
+    private fun isRemovableAsCancelled(pkg: TrackedPackage): Boolean =
+        pkg.externalOrderId.orEmpty().startsWith("ali:") &&
+            pkg.status == PackageStatus.NOT_YET_SENT &&
+            pkg.trackingNumber.isBlank() &&
+            !pkg.isReceived
+
+    private suspend fun removePackage(pkg: TrackedPackage) {
+        repository.deletePackage(pkg.id)
+        pkg.allPhotoUris.forEach { uri -> runCatching { imageDownloader.delete(uri) } }
     }
 }

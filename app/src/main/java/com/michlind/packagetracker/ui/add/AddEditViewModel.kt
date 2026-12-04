@@ -2,6 +2,8 @@ package com.michlind.packagetracker.ui.add
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.michlind.packagetracker.domain.model.ALI_EDITED_ORDER_PREFIX
+import com.michlind.packagetracker.domain.model.ALI_ORDER_PREFIX
 import com.michlind.packagetracker.domain.model.PackageStatus
 import com.michlind.packagetracker.domain.model.TrackedPackage
 import com.michlind.packagetracker.domain.model.TrackingResult
@@ -169,8 +171,19 @@ class AddEditViewModel @Inject constructor(
                         ?: Money.defaultCurrencyCode()
                 },
                 storeName = existing?.storeName,
-                // Saving clears externalOrderId, so keep the AliExpress link
-                // in aliUrl or editing a package would lose it.
+                // Keep the AliExpress order link. Dropping it made the next
+                // import treat the order as new and add it a second time, so
+                // a package the user had edited and marked received came back
+                // into the active list. A hand-typed tracking number switches
+                // the link to the "edited" prefix so Full Sync leaves that
+                // number alone.
+                externalOrderId = existing?.externalOrderId?.let { ext ->
+                    if (tn != existing.trackingNumber && ext.startsWith(ALI_ORDER_PREFIX)) {
+                        ALI_EDITED_ORDER_PREFIX + ext.removePrefix(ALI_ORDER_PREFIX)
+                    } else ext
+                },
+                // The "edited" prefix has no order-page fallback in aliLink,
+                // so pin the link in aliUrl.
                 aliUrl = existing?.aliLink
             )
 

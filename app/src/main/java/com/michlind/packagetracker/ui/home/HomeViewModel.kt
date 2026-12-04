@@ -179,7 +179,14 @@ data class BgImportProgress(
     val added: Int = 0,
     val upgraded: Int = 0,
     val skipped: Int = 0,
-    val failed: Int = 0
+    val failed: Int = 0,
+    val removed: Int = 0
+)
+
+/** Parsed `AliImportEvent.Listing` payload (see ali_import.js finishListing). */
+private data class BgImportListing(
+    val orderIds: List<String> = emptyList(),
+    val processingFullyListed: Boolean = false
 )
 
 /**
@@ -373,6 +380,12 @@ class HomeViewModel @Inject constructor(
     // (Quick).
     @Volatile private var bgImportMode: AliImportMode = AliImportMode.Quick
 
+    // Listing of the current background import (every orderId the scraped
+    // tabs showed), captured from the Listing event so the post-import pass
+    // can remove To-Ship packages whose order vanished (cancelled). Reset at
+    // the start of each import.
+    @Volatile private var bgImportListing: BgImportListing? = null
+
     // Serializes refresh-chain runs so combined methods like
     // fullFetchThenSyncStatus can sequence two phases without their internal
     // state (bgImportActive, _isRefreshing) racing each other. Declared
@@ -444,6 +457,11 @@ class HomeViewModel @Inject constructor(
                             statusText = "Found ${event.total} orders"
                         )
                     }
+                    is AliImportEvent.Listing -> {
+                        bgImportListing = runCatching {
+                            gson.fromJson(event.json, BgImportListing::class.java)
+                        }.getOrNull()
+                    }
                     is AliImportEvent.Order -> {
                         // Same path as the manual import: parse the JSON and
                         // run it through the use case (which handles ADD /
@@ -471,7 +489,8 @@ class HomeViewModel @Inject constructor(
                                 added = p.added + if (result == ImportResult.ADDED) 1 else 0,
                                 upgraded = p.upgraded + if (result == ImportResult.UPGRADED) 1 else 0,
                                 skipped = p.skipped + if (result == ImportResult.SKIPPED) 1 else 0,
-                                failed = p.failed + if (result == ImportResult.FAILED) 1 else 0
+                                failed = p.failed + if (result == ImportResult.FAILED) 1 else 0,
+                                removed = p.removed + if (result == ImportResult.REMOVED) 1 else 0
                             )
                         }
                     }
@@ -733,6 +752,7 @@ class HomeViewModel @Inject constructor(
                 // and our bridge handler walks the order list. Any of the
                 // on*() callbacks settles the deferred and releases us here.
                 bgImportMode = mode
+                bgImportListing = null
                 _bgImportProgress.value = BgImportProgress(statusText = "Starting…")
                 val deferred = CompletableDeferred<BgImportOutcome>()
                 bgImportOutcome = deferred
@@ -742,6 +762,31 @@ class HomeViewModel @Inject constructor(
                 _bgImportActive.value = false
                 bgImportOutcome = null
                 _bgImportProgress.value = null
+
+                // Orders cancelled before shipping drop out of every tab the
+                // import scrapes, so no Order event ever arrives for them.
+                // Compare our To-Ship packages against the listing and delete
+                // the ones AliExpress no longer shows. Only after a Completed
+                // import — a partial run proves nothing.
+                val listing = bgImportListing
+                bgImportListing = null
+                if (outcome == BgImportOutcome.Completed && listing != null) {
+                    val removedIds = withContext(Dispatchers.IO) {
+                        runCatching {
+                            importOrder.removeVanishedNotYetSent(
+                                seenOrderIds = listing.orderIds.toSet(),
+                                processingFullyListed = listing.processingFullyListed
+                            )
+                        }.getOrDefault(emptyList())
+                    }
+                    if (removedIds.isNotEmpty()) {
+                        _errorMessage.value = if (removedIds.size == 1) {
+                            "Removed 1 package cancelled on AliExpress"
+                        } else {
+                            "Removed ${removedIds.size} packages cancelled on AliExpress"
+                        }
+                    }
+                }
 
                 // Connection bookkeeping. A Completed import means we reached
                 // the order list → the user is connected; remember it. A

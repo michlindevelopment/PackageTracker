@@ -67,6 +67,13 @@ interface PackageRepository {
     suspend fun hasAnyAliOrders(): Boolean
 
     /**
+     * AliExpress-imported packages that are still "To Ship" (status
+     * NOT_YET_SENT, not marked received). An import that lists the whole
+     * Processing tab without them means the order was cancelled.
+     */
+    suspend fun getAliNotYetSentPackages(): List<TrackedPackage>
+
+    /**
      * IDs of non-received packages whose tracking number is blank. Used to
      * snapshot which packages had no tracking before a background AliExpress
      * import runs, so afterwards we can refresh only the ones that just got

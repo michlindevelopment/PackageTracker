@@ -543,6 +543,13 @@
     var s = (statusText || '').toLowerCase();
     return s.indexOf('complet') !== -1;
   }
+  // "Cancelled" / "Order closed" -> the order no longer exists as a shipment.
+  // Such cards normally live outside the tabs we scrape, but guard anyway so
+  // we never spend an iframe lookup on one.
+  function isCancelledStatus(statusText) {
+    var s = (statusText || '').toLowerCase();
+    return /cancel/.test(s) || /(^|[^a-z])closed([^a-z]|$)/.test(s);
+  }
 
   // After expansion finishes, dump enough state to figure out where the order
   // cards live in the DOM (or whether they live in the DOM at all).
@@ -1296,6 +1303,13 @@
 
     var seenIds = Object.create(null);
 
+    // True once the "Processing" (awaiting shipment) tab was expanded all the
+    // way to its last page. Only then is "a To-Ship order we know is missing
+    // from this listing" proof that it left the tab (cancelled, or shipped —
+    // and a shipped one shows up in "Processed" instead). A budget-capped or
+    // skipped tab leaves this false and the Kotlin side removes nothing.
+    var processingFullyListed = false;
+
     function fetchNextPage() {
       try { BRIDGE.onProgress('Fetching page ' + page + '…'); } catch (_) {}
       return fetchList(page, CFG.listPageSize).then(function (res) {
@@ -1325,6 +1339,8 @@
     // without paying for it on the others (Processed defaults to 1).
     function expandAndExtract(maxPasses, debugName) {
       return new Promise(function (resolve) {
+        // resolve(true) = every page of the tab was ingested; resolve(false)
+        // = stopped at the pass budget with a "View more" still on screen.
         var clickPasses = 0;   // = number of "View more" pages opened on this tab
         var tabAdded = 0;      // new orders attributed to this tab
         var snapshotNo = 0;
@@ -1358,7 +1374,7 @@
               ' (maxPasses=' + maxPasses + ')');
             dlog('tab="' + debugName + '" DONE reason=budget-cap pagesOpened=' +
               clickPasses + ' tabTotal=' + tabAdded);
-            resolve();
+            resolve(false);
             return;
           }
           // Scroll to bottom — also triggers the "view orders" loader to fire.
@@ -1368,7 +1384,7 @@
             console.log('[Ali] no expander button — listing complete pass=' + clickPasses);
             dlog('tab="' + debugName + '" DONE reason=no-more-button pagesOpened=' +
               clickPasses + ' tabTotal=' + tabAdded);
-            resolve();
+            resolve(true);
             return;
           }
           clickPasses++;
@@ -1420,7 +1436,8 @@
             return;
           }
           tabsMatched++;
-          return expandAndExtract(maxPasses, debugName).then(function () {
+          return expandAndExtract(maxPasses, debugName).then(function (complete) {
+            if (matcher === isProcessingLabel) processingFullyListed = !!complete;
             var tabMs = now() - tabStart;
             console.log('[Ali] "' + debugName + '" done, total=' + all.length +
               ' in ' + fmtMs(tabMs));
@@ -1459,6 +1476,14 @@
       dlog('LISTING COMPLETE grandTotal=' + all.length + ' listingElapsed=' +
         fmtMs(TIMING.listingMs) + ' — handing off to per-order processing');
       try { BRIDGE.onTotal(all.length); } catch (_) {}
+      // Everything the tabs showed, so the app can spot To-Ship orders that
+      // disappeared from AliExpress (cancelled before shipping) and drop them.
+      try {
+        BRIDGE.onListing(JSON.stringify({
+          orderIds: all.map(function (o) { return String(o.orderId); }),
+          processingFullyListed: processingFullyListed
+        }));
+      } catch (_) {}
       return processAll();
     }
 
@@ -1496,7 +1521,8 @@
     function processOne(i, slot) {
       var o = all[i];
       var alreadyKnown = !!KNOWN_ORDER_IDS[o.orderId];
-      var skipTracking = isNotYetShipped(o.statusText) || isReceivedStatus(o.statusText) || alreadyKnown;
+      var skipTracking = isNotYetShipped(o.statusText) || isReceivedStatus(o.statusText) ||
+        isCancelledStatus(o.statusText) || alreadyKnown;
       TIMING.orders++;
       console.log('[Ali] order ' + (i + 1) + '/' + all.length +
         ' id=' + o.orderId + ' name="' + (o.name || '').slice(0, 40) +

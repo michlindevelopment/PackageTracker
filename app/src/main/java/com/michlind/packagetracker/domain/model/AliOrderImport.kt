@@ -27,7 +27,18 @@ data class AliOrderImport(
     val itemUrl: String? = null
 )
 
-enum class ImportResult { ADDED, UPGRADED, SKIPPED, FAILED }
+/** externalOrderId prefix of a package imported from AliExpress: "ali:<orderId>". */
+const val ALI_ORDER_PREFIX = "ali:"
+
+/**
+ * Same link, for a package whose tracking number the user typed by hand in
+ * the Add/Edit screen. The import still recognises the order, so it is not
+ * added a second time, but Full Sync never overwrites its tracking number.
+ */
+const val ALI_EDITED_ORDER_PREFIX = "ali-edited:"
+
+/** [REMOVED]: the order was cancelled on AliExpress and its package deleted. */
+enum class ImportResult { ADDED, UPGRADED, SKIPPED, FAILED, REMOVED }
 
 /**
  * How the AliExpress importer should treat orders we've already imported.
@@ -40,8 +51,9 @@ enum class ImportResult { ADDED, UPGRADED, SKIPPED, FAILED }
  *    different value. Used to detect tracking-number changes (e.g. seller
  *    re-shipped under a different label). Slower.
  *
- * Manual edits are never overwritten — full sync only updates packages that
- * still carry an `ali:`-prefixed externalOrderId (i.e. nothing the user
- * touched in the Add/Edit screen, which clears externalOrderId).
+ * A hand-typed tracking number is never overwritten — full sync only updates
+ * packages that still carry an `ali:`-prefixed externalOrderId. Typing a
+ * tracking number in the Add/Edit screen switches the package to
+ * [ALI_EDITED_ORDER_PREFIX], which keeps the order link but opts it out.
  */
 enum class AliImportMode { Quick, FullSync }

@@ -48,11 +48,16 @@ interface PackageDao {
     @Query("SELECT * FROM packages WHERE externalOrderId = :externalOrderId LIMIT 1")
     suspend fun getByExternalOrderId(externalOrderId: String): PackageEntity?
 
-    @Query("SELECT externalOrderId FROM packages WHERE externalOrderId LIKE 'ali:%' AND trackingNumber != ''")
+    @Query("SELECT externalOrderId FROM packages WHERE (externalOrderId LIKE 'ali:%' OR externalOrderId LIKE 'ali-edited:%') AND trackingNumber != ''")
     suspend fun getAliExternalOrderIdsWithTracking(): List<String>
 
     @Query("SELECT COUNT(*) FROM packages WHERE externalOrderId LIKE 'ali:%'")
     suspend fun countAliPackages(): Int
+
+    // AliExpress-imported orders still awaiting shipment. Candidates for
+    // removal when an import no longer lists them (cancelled before shipping).
+    @Query("SELECT * FROM packages WHERE externalOrderId LIKE 'ali:%' AND status = 'NOT_YET_SENT' AND isReceived = 0")
+    suspend fun getAliNotYetSentPackages(): List<PackageEntity>
 
     @Query("SELECT id FROM packages WHERE trackingNumber = '' AND isReceived = 0")
     suspend fun getBlankTrackingPackageIds(): List<Long>

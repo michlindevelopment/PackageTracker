@@ -205,11 +205,15 @@ class PackageRepositoryImpl @Inject constructor(
     override suspend fun getImportedAliOrderIdsWithTracking(): Set<String> =
         dao.getAliExternalOrderIdsWithTracking()
             .asSequence()
-            .map { it.removePrefix("ali:") }
+            // "ali:<id>" or "ali-edited:<id>"; the id itself is digits only.
+            .map { it.substringAfter(':') }
             .filter { it.isNotBlank() }
             .toSet()
 
     override suspend fun hasAnyAliOrders(): Boolean = dao.countAliPackages() > 0
+
+    override suspend fun getAliNotYetSentPackages(): List<TrackedPackage> =
+        dao.getAliNotYetSentPackages().map { it.toDomain() }
 
     override suspend fun getBlankTrackingPackageIds(): List<Long> =
         dao.getBlankTrackingPackageIds()

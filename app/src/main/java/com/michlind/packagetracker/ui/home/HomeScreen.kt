@@ -1407,6 +1407,9 @@ private fun BgImportProgressBanner(progress: BgImportProgress) {
                 BgImportCounter("Upgraded", progress.upgraded, MaterialTheme.colorScheme.tertiary)
                 BgImportCounter("Skipped", progress.skipped, MaterialTheme.colorScheme.onSurfaceVariant)
                 BgImportCounter("Failed", progress.failed, MaterialTheme.colorScheme.error)
+                if (progress.removed > 0) {
+                    BgImportCounter("Removed", progress.removed, MaterialTheme.colorScheme.error)
+                }
             }
         }
     }
