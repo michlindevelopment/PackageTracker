@@ -18,6 +18,7 @@ import com.michlind.packagetracker.di.CainiaoRateLimitException
 import com.michlind.packagetracker.util.AliSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.map
+import com.michlind.packagetracker.domain.model.AliImportListing
 import com.michlind.packagetracker.domain.model.AliImportMode
 import com.michlind.packagetracker.domain.model.AliOrderImport
 import com.michlind.packagetracker.domain.model.ImportResult
@@ -183,11 +184,6 @@ data class BgImportProgress(
     val removed: Int = 0
 )
 
-/** Parsed `AliImportEvent.Listing` payload (see ali_import.js finishListing). */
-private data class BgImportListing(
-    val orderIds: List<String> = emptyList(),
-    val processingFullyListed: Boolean = false
-)
 
 /**
  * State of the in-place update kicked off from the home screen's
@@ -384,7 +380,7 @@ class HomeViewModel @Inject constructor(
     // tabs showed), captured from the Listing event so the post-import pass
     // can remove To-Ship packages whose order vanished (cancelled). Reset at
     // the start of each import.
-    @Volatile private var bgImportListing: BgImportListing? = null
+    @Volatile private var bgImportListing: AliImportListing? = null
 
     // Serializes refresh-chain runs so combined methods like
     // fullFetchThenSyncStatus can sequence two phases without their internal
@@ -459,7 +455,7 @@ class HomeViewModel @Inject constructor(
                     }
                     is AliImportEvent.Listing -> {
                         bgImportListing = runCatching {
-                            gson.fromJson(event.json, BgImportListing::class.java)
+                            gson.fromJson(event.json, AliImportListing::class.java)
                         }.getOrNull()
                     }
                     is AliImportEvent.Order -> {

@@ -27,6 +27,21 @@ data class AliOrderImport(
     val itemUrl: String? = null
 )
 
+/**
+ * Everything the import's order tabs showed, sent once listing is done (see
+ * finishListing in ali_import.js). [processingFullyListed] is true only when
+ * the "Processing" tab was expanded to its last page.
+ *
+ * Parsed by Gson, which matches JSON keys to field names by reflection. It
+ * must stay in this package: the release build only keeps field names here
+ * (proguard-rules.pro). Declared elsewhere, R8 renamed the fields and every
+ * listing parsed as empty, so cancelled orders were never removed.
+ */
+data class AliImportListing(
+    val orderIds: List<String> = emptyList(),
+    val processingFullyListed: Boolean = false
+)
+
 /** externalOrderId prefix of a package imported from AliExpress: "ali:<orderId>". */
 const val ALI_ORDER_PREFIX = "ali:"
 
