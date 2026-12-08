@@ -4,6 +4,13 @@ import com.michlind.packagetracker.domain.model.TrackedPackage
 import com.michlind.packagetracker.domain.model.TrackingResult
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * Automatic syncs (app resume, hourly worker) leave a package alone if it was
+ * looked up more recently than this. Cainiao's bot wall reacts to request
+ * volume, and tracking events rarely change within half an hour.
+ */
+const val AUTO_REFRESH_MIN_AGE_MS = 30L * 60L * 1000L
+
 interface PackageRepository {
     fun getActivePackages(): Flow<List<TrackedPackage>>
     fun getReceivedPackages(): Flow<List<TrackedPackage>>

@@ -11,6 +11,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.michlind.packagetracker.data.preferences.NotificationPreferenceRepository
 import com.michlind.packagetracker.di.CainiaoRateLimitException
+import com.michlind.packagetracker.domain.repository.AUTO_REFRESH_MIN_AGE_MS
 import com.michlind.packagetracker.domain.repository.PackageRepository
 import com.michlind.packagetracker.util.NotificationUtils
 import dagger.assisted.Assisted
@@ -28,7 +29,11 @@ class PackageRefreshWorker @AssistedInject constructor(
 
     override suspend fun doWork(): Result {
         return try {
+            // Skip what the app (or the previous run) looked up recently, so
+            // the hourly run doesn't repeat a sync the user just did.
+            val staleBefore = System.currentTimeMillis() - AUTO_REFRESH_MIN_AGE_MS
             val packages = repository.getPackagesEligibleForRefresh()
+                .filter { it.lastUpdated < staleBefore }
             val byTracking = packages.groupBy { it.trackingNumber }
 
             val notify = notificationPrefs.enabled.value

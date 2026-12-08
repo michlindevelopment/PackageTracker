@@ -26,6 +26,7 @@ import com.michlind.packagetracker.domain.model.PackageStatus
 import com.michlind.packagetracker.domain.model.SortMode
 import com.michlind.packagetracker.domain.model.TrackedPackage
 import com.michlind.packagetracker.domain.model.UpdateCheckResult
+import com.michlind.packagetracker.domain.repository.AUTO_REFRESH_MIN_AGE_MS
 import com.michlind.packagetracker.domain.repository.PackageRepository
 import com.michlind.packagetracker.domain.usecase.AddPackageUseCase
 import com.michlind.packagetracker.data.updater.AppUpdater
@@ -400,7 +401,10 @@ class HomeViewModel @Inject constructor(
             // Honor the user's "sync on app resume" setting — off means the
             // user wants explicit control via the Refresh sheet only.
             if (syncOnResumePrefs.enabled.value) {
-                syncStatus()
+                // Automatic, so leave alone anything looked up recently:
+                // re-asking Cainiao about every package on every app open
+                // is the request volume that gets us a verification wall.
+                syncStatus(onlyStale = true)
             }
         }
     }
@@ -605,8 +609,13 @@ class HomeViewModel @Inject constructor(
      * (1/3) Carrier status sync only — pulls Cainiao for tracked packages
      * that could still see new events. No AliExpress import at all.
      */
-    fun syncStatus() = viewModelScope.launch {
-        runChain(mode = AliImportMode.Quick, runStatusSync = true, runBgImport = false)
+    fun syncStatus(onlyStale: Boolean = false) = viewModelScope.launch {
+        runChain(
+            mode = AliImportMode.Quick,
+            runStatusSync = true,
+            runBgImport = false,
+            onlyStale = onlyStale
+        )
     }
 
     /**
@@ -668,7 +677,11 @@ class HomeViewModel @Inject constructor(
         // status immediately. The chained-with-syncStatus variants pass
         // false to avoid a duplicate Cainiao hit — syncStatus's broad
         // refresh covers the changed TNs along with everything else.
-        runTargetedRefresh: Boolean = true
+        runTargetedRefresh: Boolean = true,
+        // Status sync only: skip packages whose last lookup is newer than
+        // AUTO_REFRESH_MIN_AGE_MS. Set by the automatic syncs; a sync the
+        // user asked for always refreshes everything.
+        onlyStale: Boolean = false
     ) {
         refreshMutex.withLock {
             _isRefreshing.value = true
@@ -697,7 +710,10 @@ class HomeViewModel @Inject constructor(
                     val currentSort = sortMode.value
                     val tnsForRefresh = withContext(Dispatchers.IO) {
                         runCatching {
+                            val staleBefore =
+                                System.currentTimeMillis() - AUTO_REFRESH_MIN_AGE_MS
                             repository.getPackagesEligibleForRefresh()
+                                .filter { !onlyStale || it.lastUpdated < staleBefore }
                                 .toGroups(currentSort)
                                 .map { it.trackingNumber }
                                 .filter { it.isNotBlank() }
@@ -899,7 +915,9 @@ class HomeViewModel @Inject constructor(
     fun onHomeResumed() {
         if (captchaRetryPending) {
             captchaRetryPending = false
-            syncStatus()
+            // Pick up where the blocked sync stopped instead of repeating
+            // the lookups that had already succeeded before the wall.
+            syncStatus(onlyStale = true)
         }
     }
 

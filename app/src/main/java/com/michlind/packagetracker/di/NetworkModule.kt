@@ -1,5 +1,7 @@
 package com.michlind.packagetracker.di
 
+import android.content.Context
+import android.webkit.WebSettings
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.michlind.packagetracker.BuildConfig
@@ -9,6 +11,7 @@ import com.michlind.packagetracker.data.api.WebViewCookieJar
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -32,9 +35,10 @@ class CainiaoRateLimitException(message: String) : IOException(message)
 object NetworkModule {
 
     private const val BASE_URL = "https://global.cainiao.com/"
-    private const val USER_AGENT =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    // Only used if the device's WebView can't report its own user agent.
+    private const val FALLBACK_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
     @Provides
     @Singleton
@@ -42,7 +46,19 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideOkHttpClient(): OkHttpClient {
+    fun provideOkHttpClient(@ApplicationContext context: Context): OkHttpClient {
+        // Send the same user agent as the WebView the verification puzzle is
+        // solved in. The verification cookie is shared with that WebView; a
+        // request carrying it under a different (and, with a hardcoded
+        // string, ever more outdated) browser identity looks like a bot and
+        // gets challenged again. Lazy: the lookup loads WebView and must not
+        // run during injection on the main thread.
+        val userAgent by lazy {
+            runCatching { WebSettings.getDefaultUserAgent(context) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: FALLBACK_USER_AGENT
+        }
         // Full bodies and headers (cookies included) belong in debug logcat
         // only; release builds must not write them anywhere.
         val logging = HttpLoggingInterceptor().apply {
@@ -58,7 +74,7 @@ object NetworkModule {
             .cookieJar(WebViewCookieJar())
             .addInterceptor { chain ->
                 val request = chain.request().newBuilder()
-                    .header("User-Agent", USER_AGENT)
+                    .header("User-Agent", userAgent)
                     .header("Accept", "application/json, text/plain, */*")
                     .header("Accept-Language", "en-US,en;q=0.9")
                     .header("Referer", "https://global.cainiao.com/")
