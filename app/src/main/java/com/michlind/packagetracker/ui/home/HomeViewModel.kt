@@ -85,6 +85,13 @@ data class PackageGroup(
     // (max stepIndex is 6 → DELIVERED). Used for the "Progress" sort.
     val progress: Float
         get() = packages.maxOf { it.effectiveProgress() }
+
+    // Journey stage of the status shown on the card (0 = order placed …
+    // 6 = delivered). Statuses with no stage of their own (exception,
+    // unknown) are placed by their progress rate instead of sinking to the
+    // bottom.
+    val stage: Int
+        get() = status.stepIndex.takeIf { it >= 0 } ?: (progress * 6f).toInt()
 }
 
 // Cainiao's progressRate when available; otherwise a coarse rate derived
@@ -135,15 +142,20 @@ private fun List<TrackedPackage>.toGroups(sortMode: SortMode): List<PackageGroup
         .let { groups ->
             when (sortMode) {
                 SortMode.CLOSEST_TO_DELIVERY ->
-                    // Sort by carrier-reported journey progress (0..1). Falls
-                    // back to a step-index-derived rate for packages without
-                    // a fresh progressRate (e.g. old DB rows, non-Cainiao).
-                    // Tie-breakers: days-in-transit (longer first — among
-                    // same-progress packages, the older shipment is closer to
-                    // arrival), then orderDate (newest first). Both are stable
-                    // across syncs unlike lastUpdated.
+                    // Sort by the status shown on the card first, so the list
+                    // reads in stage order (all "In Transit" above "Export
+                    // Customs" above "Shipped"). Cainiao's progressRate alone
+                    // doesn't follow those stages — a "Shipped" parcel can
+                    // report a higher rate than one already in transit, which
+                    // interleaved the statuses. Within a stage, order by that
+                    // rate (falls back to a step-derived rate for packages
+                    // without one), then days-in-transit (longer first — the
+                    // older shipment is closer to arrival), then orderDate
+                    // (newest first). All are stable across syncs unlike
+                    // lastUpdated.
                     groups.sortedWith(
-                        compareByDescending<PackageGroup> { it.progress }
+                        compareByDescending<PackageGroup> { it.stage }
+                            .thenByDescending { it.progress }
                             .thenByDescending { g -> g.packages.maxOf { it.daysInTransitInt() } }
                             .thenByDescending { g -> g.packages.maxOf { it.orderDate() } }
                     )
