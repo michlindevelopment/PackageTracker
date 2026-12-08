@@ -53,14 +53,12 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalShipping
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,9 +70,7 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.RichTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -194,15 +190,12 @@ fun DetailScreen(
     packageId: Long,
     onEditClick: (Long) -> Unit,
     onShowRawResponse: () -> Unit,
-    onVerifyCaptcha: (trackingNumber: String) -> Unit,
     onOpenOrder: (Long) -> Unit,
     onOpenCombined: (Long) -> Unit,
     onBack: () -> Unit,
     viewModel: DetailViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
-    val refreshFailure by viewModel.refreshFailure.collectAsStateWithLifecycle()
     val group by viewModel.group.collectAsStateWithLifecycle()
     val siblingCount by viewModel.siblingCount.collectAsStateWithLifecycle()
     val deleted by viewModel.deleted.collectAsStateWithLifecycle()
@@ -222,7 +215,6 @@ fun DetailScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshSmsPermission()
                 viewModel.scanSmsForCurrent()
-                viewModel.retryIfVerifyPending(packageId)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -233,25 +225,6 @@ fun DetailScreen(
         viewModel.load(packageId)
     }
     LaunchedEffect(deleted) { if (deleted) onBack() }
-
-    // Tell the user why a manual refresh did nothing, and when the cause is
-    // Cainiao's bot check, offer the verification page right here.
-    LaunchedEffect(refreshFailure) {
-        val failure = refreshFailure ?: return@LaunchedEffect
-        val result = snackbarHostState.showSnackbar(
-            message = failure.message,
-            actionLabel = if (failure.needsVerification) "Verify" else null,
-            duration = if (failure.needsVerification) SnackbarDuration.Long else SnackbarDuration.Short
-        )
-        if (result == SnackbarResult.ActionPerformed && failure.needsVerification) {
-            val tn = (uiState as? DetailUiState.Success)?.pkg?.trackingNumber.orEmpty()
-            if (tn.isNotBlank()) {
-                viewModel.expectVerifyRetry()
-                onVerifyCaptcha(tn)
-            }
-        }
-        viewModel.clearRefreshFailure()
-    }
 
     if (showDeleteDialog) {
         AlertDialog(
@@ -309,22 +282,6 @@ fun DetailScreen(
                             Icon(
                                 Icons.AutoMirrored.Filled.OpenInNew,
                                 contentDescription = "Open in AliExpress"
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { if (!isRefreshing) viewModel.refresh(currentId) },
-                        enabled = !isRefreshing
-                    ) {
-                        if (isRefreshing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                Icons.Default.Refresh,
-                                contentDescription = stringResource(R.string.refresh)
                             )
                         }
                     }
@@ -391,7 +348,6 @@ fun DetailScreen(
                     partOfCount = if (group.size <= 1) siblingCount else 0,
                     onOpenOrder = onOpenOrder,
                     onOpenCombined = { onOpenCombined(state.pkg.id) },
-                    isRefreshing = isRefreshing,
                     paddingValues = paddingValues,
                     smsMessages = smsList,
                     smsPluginState = smsPluginState,
@@ -423,7 +379,6 @@ private fun DetailContent(
     partOfCount: Int,
     onOpenOrder: (Long) -> Unit,
     onOpenCombined: () -> Unit,
-    isRefreshing: Boolean,
     paddingValues: PaddingValues,
     smsMessages: List<TrackingSms>,
     smsPluginState: SmsPluginState,
@@ -808,17 +763,6 @@ private fun DetailContent(
             }
         }
     }
-        // Refresh indicator — overlayed on top of the content so it doesn't
-        // shove the header down by a few dp when it appears mid-refresh.
-        if (isRefreshing) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter),
-                strokeCap = StrokeCap.Round
-            )
-        }
-
         // Full-screen animated image viewer — opened by tapping the header
         // thumbnail. Supports pinch-to-zoom, pan and tap/double-tap.
         fullImageUri?.let { uri ->

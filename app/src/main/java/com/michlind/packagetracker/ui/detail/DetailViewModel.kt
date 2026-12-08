@@ -4,15 +4,12 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.michlind.packagetracker.BuildConfig
-import com.michlind.packagetracker.di.CainiaoRateLimitException
-import java.io.IOException
 import com.michlind.packagetracker.data.repository.SmsPluginState
 import com.michlind.packagetracker.data.repository.SmsRepository
 import com.michlind.packagetracker.domain.model.TrackedPackage
 import com.michlind.packagetracker.domain.model.TrackingSms
 import com.michlind.packagetracker.domain.usecase.DeletePackageUseCase
 import com.michlind.packagetracker.domain.usecase.MarkAsReceivedUseCase
-import com.michlind.packagetracker.domain.usecase.RefreshPackageUseCase
 import com.michlind.packagetracker.domain.repository.PackageRepository
 import com.michlind.packagetracker.util.RemoteImageDownloader
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -32,9 +29,6 @@ sealed interface DetailUiState {
     data class Error(val message: String) : DetailUiState
 }
 
-/** Why a manual refresh failed. [needsVerification] = Cainiao wants a human check. */
-data class RefreshFailure(val message: String, val needsVerification: Boolean)
-
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class DetailViewModel @Inject constructor(
@@ -42,7 +36,6 @@ class DetailViewModel @Inject constructor(
     private val repository: PackageRepository,
     private val deletePackage: DeletePackageUseCase,
     private val markAsReceived: MarkAsReceivedUseCase,
-    private val refreshPackage: RefreshPackageUseCase,
     private val imageDownloader: RemoteImageDownloader,
     private val smsRepository: SmsRepository
 ) : ViewModel() {
@@ -59,9 +52,6 @@ class DetailViewModel @Inject constructor(
         initialCached?.let { DetailUiState.Success(it) } ?: DetailUiState.Loading
     )
     val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
-
-    private val _isRefreshing = MutableStateFlow(false)
-    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
     // Every package that ships under this one's tracking number. More than
     // one means a combined package; the screen then shows all of them instead
@@ -91,28 +81,6 @@ class DetailViewModel @Inject constructor(
         _group.value =
             if (!singleMode && siblings.size > 1) siblings.sortedBy { it.name.lowercase() }
             else listOf(pkg)
-    }
-
-    private val _refreshFailure = MutableStateFlow<RefreshFailure?>(null)
-    val refreshFailure: StateFlow<RefreshFailure?> = _refreshFailure.asStateFlow()
-
-    fun clearRefreshFailure() {
-        _refreshFailure.value = null
-    }
-
-    // Set when the user leaves for the Cainiao verification page, so coming
-    // back re-runs the refresh that was blocked.
-    private var verifyRetryPending = false
-
-    fun expectVerifyRetry() {
-        verifyRetryPending = true
-    }
-
-    fun retryIfVerifyPending(packageId: Long) {
-        if (verifyRetryPending) {
-            verifyRetryPending = false
-            refresh(packageId)
-        }
     }
 
     private val _deleted = MutableStateFlow(false)
@@ -205,31 +173,6 @@ class DetailViewModel @Inject constructor(
         if (tns.isEmpty()) return
         viewModelScope.launch {
             smsRepository.scanForTrackingNumbers(tns)
-        }
-    }
-
-    fun refresh(packageId: Long) {
-        if (_isRefreshing.value) return
-        viewModelScope.launch {
-            _isRefreshing.value = true
-            // Failures used to vanish: tapping refresh while Cainiao was
-            // blocking us did nothing visible and offered no way to fix it.
-            refreshPackage(packageId).onFailure { e ->
-                _refreshFailure.value = when (e) {
-                    is CainiaoRateLimitException ->
-                        RefreshFailure("Cainiao is asking us to verify.", needsVerification = true)
-                    is IOException ->
-                        RefreshFailure("Couldn't reach Cainiao. Check your connection.", needsVerification = false)
-                    else ->
-                        RefreshFailure(e.message ?: "Couldn't refresh tracking.", needsVerification = false)
-                }
-            }
-            val pkg = repository.getPackageById(packageId)
-            if (pkg != null) {
-                _uiState.value = DetailUiState.Success(pkg)
-                loadGroup(pkg)
-            }
-            _isRefreshing.value = false
         }
     }
 

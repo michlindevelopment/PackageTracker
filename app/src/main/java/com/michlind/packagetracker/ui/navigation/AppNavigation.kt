@@ -172,9 +172,6 @@ fun AppNavigation(startPackageId: Long? = null, sharedImageUri: Uri? = null) {
                 onShowRawResponse = {
                     navController.navigateFromUser(Screen.RawResponse.createRoute(packageId))
                 },
-                onVerifyCaptcha = { trackingNumber ->
-                    navController.navigateFromUser(Screen.Captcha.createRoute(trackingNumber))
-                },
                 onOpenOrder = { id ->
                     navController.navigateFromUser(Screen.Detail.createRoute(id, single = true))
                 },
