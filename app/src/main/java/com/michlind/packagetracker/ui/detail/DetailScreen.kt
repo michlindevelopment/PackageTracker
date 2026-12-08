@@ -700,9 +700,7 @@ private fun DetailContent(
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                        val label = if (smsMessages.isEmpty()) "SMS"
-                            else "SMS (${smsMessages.size})"
-                        Text(label)
+                        Text("SMS")
                     }
                 }
             )
