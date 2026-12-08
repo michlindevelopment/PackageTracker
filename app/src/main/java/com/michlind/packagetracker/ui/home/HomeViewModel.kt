@@ -251,11 +251,13 @@ class HomeViewModel @Inject constructor(
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
-    // Tracking number currently being refreshed (null when nothing is in flight).
-    // Used by the home screen to animate the matching card's StatusBadge while
-    // its server-side refresh is happening.
-    private val _refreshingTrackingNumber = MutableStateFlow<String?>(null)
-    val refreshingTrackingNumber: StateFlow<String?> = _refreshingTrackingNumber.asStateFlow()
+    // Tracking numbers currently being refreshed (empty when nothing is in
+    // flight). Used by the home screen to animate the matching cards'
+    // StatusBadge while their server-side refresh is happening. A sync sends
+    // them all in one request, so they all animate together.
+    private val _refreshingTrackingNumbers = MutableStateFlow<Set<String>>(emptySet())
+    val refreshingTrackingNumbers: StateFlow<Set<String>> =
+        _refreshingTrackingNumbers.asStateFlow()
 
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
@@ -721,7 +723,7 @@ class HomeViewModel @Inject constructor(
                         }.getOrDefault(emptyList())
                     }
                     refreshTnsRateLimited(tnsForRefresh)
-                    _refreshingTrackingNumber.value = null
+                    _refreshingTrackingNumbers.value = emptySet()
 
                     // SMS scan: walk the inbox for matches and cache them.
                     // Includes the user-supplied local-courier TNs (typed in
@@ -860,7 +862,7 @@ class HomeViewModel @Inject constructor(
             } catch (_: Exception) {
                 _errorMessage.value = "Failed to refresh packages"
             } finally {
-                _refreshingTrackingNumber.value = null
+                _refreshingTrackingNumbers.value = emptySet()
                 _isRefreshing.value = false
                 _bgImportActive.value = false
                 _bgImportProgress.value = null
@@ -869,32 +871,25 @@ class HomeViewModel @Inject constructor(
     }
 
     /**
-     * Iterates [tns], calling refreshTrackingNumber for each with a small
-     * gap between calls so we don't trip Cainiao's bot detection (which
-     * starts replying with a CAPTCHA HTML page tagged `bxpunish: 1` once
-     * we hit the endpoint too quickly). If a CainiaoRateLimitException
-     * does come back mid-loop, bail immediately — every subsequent request
-     * would just hit the same wall — and surface a snackbar so the user
-     * understands why sync stopped.
+     * Refreshes all of [tns] with a single Cainiao request (the endpoint
+     * takes comma-separated numbers). One request per sync instead of one
+     * per package is what keeps us under Cainiao's bot detection, which
+     * starts replying with a CAPTCHA HTML page tagged `bxpunish: 1` when it
+     * sees too many requests. If that still happens, surface a snackbar so
+     * the user understands why sync stopped.
      */
     private suspend fun refreshTnsRateLimited(tns: List<String>) {
-        var first = true
-        for (tn in tns) {
-            if (!first) delay(REFRESH_INTER_REQUEST_MS)
-            first = false
-            _refreshingTrackingNumber.value = tn
-            val result = refreshTrackingNumber(tn)
-            val ex = result.exceptionOrNull()
-            if (ex is CainiaoRateLimitException) {
-                _errorMessage.value = "Cainiao is asking us to verify."
-                // Hand the failing TN to the UI so the captcha WebView can
-                // load that exact tracking page — the slide puzzle Cainiao
-                // serves is the same regardless, but the URL keeps the
-                // user oriented and gives a real page to land on after
-                // they solve it.
-                _captchaTrackingNumber.value = tn
-                return
-            }
+        if (tns.isEmpty()) return
+        _refreshingTrackingNumbers.value = tns.toSet()
+        val result = refreshTrackingNumber(tns)
+        _refreshingTrackingNumbers.value = emptySet()
+        if (result.exceptionOrNull() is CainiaoRateLimitException) {
+            _errorMessage.value = "Cainiao is asking us to verify."
+            // Hand a TN to the UI so the captcha WebView can load a real
+            // tracking page — the slide puzzle Cainiao serves is the same
+            // regardless, but the URL keeps the user oriented and gives a
+            // real page to land on after they solve it.
+            _captchaTrackingNumber.value = tns.first()
         }
     }
 
@@ -995,11 +990,5 @@ class HomeViewModel @Inject constructor(
         // loop, etc.) can't pin isRefreshing forever. Manual imports with
         // default page budgets (20/20/1) typically finish well under this.
         const val BG_IMPORT_TIMEOUT_MS = 30L * 60L * 1000L
-
-        // Gap between successive Cainiao tracking lookups. Cainiao's
-        // anti-bot ("baxia") flips us to CAPTCHA mode if we fire requests
-        // too quickly back-to-back; ~750 ms keeps us well under that
-        // threshold while still finishing 20 packages in ~15 s.
-        const val REFRESH_INTER_REQUEST_MS = 750L
     }
 }

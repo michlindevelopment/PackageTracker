@@ -143,7 +143,7 @@ fun HomeScreen(
     val receivedGroups by viewModel.receivedGroups.collectAsStateWithLifecycle()
     val notYetSent by viewModel.notYetSentPackages.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
-    val refreshingTn by viewModel.refreshingTrackingNumber.collectAsStateWithLifecycle()
+    val refreshingTns by viewModel.refreshingTrackingNumbers.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val captchaTrackingNumber by viewModel.captchaTrackingNumber.collectAsStateWithLifecycle()
     val updateAvailable by viewModel.updateAvailable.collectAsStateWithLifecycle()
@@ -723,7 +723,7 @@ fun HomeScreen(
                         onOrderClick = onOrderClick,
                         onGroupLongPress = { actionMenuGroup = it },
                         onPackageLongPress = { actionMenuPkg = it },
-                        refreshingTrackingNumber = refreshingTn
+                        refreshingTrackingNumbers = refreshingTns
                     )
                     1 -> GroupList(
                         groups = receivedGroups,
@@ -733,7 +733,7 @@ fun HomeScreen(
                         onPackageClick = onPackageClick,
                         onOrderClick = onOrderClick,
                         onLongPress = { actionMenuGroup = it },
-                        refreshingTrackingNumber = refreshingTn
+                        refreshingTrackingNumbers = refreshingTns
                     )
                 }
             }
@@ -752,7 +752,7 @@ private fun GroupList(
     onPackageClick: (Long) -> Unit,
     onOrderClick: (Long) -> Unit,
     onLongPress: (PackageGroup) -> Unit,
-    refreshingTrackingNumber: String?
+    refreshingTrackingNumbers: Set<String>
 ) {
     if (groups.isEmpty()) {
         EmptyState(iconRes = emptyIcon, title = emptyTitle, subtitle = emptySubtitle)
@@ -767,8 +767,7 @@ private fun GroupList(
                     onPackageClick = onPackageClick,
                     onOrderClick = onOrderClick,
                     onLongClick = { onLongPress(group) },
-                    isRefreshing = refreshingTrackingNumber != null &&
-                        refreshingTrackingNumber == group.trackingNumber,
+                    isRefreshing = group.trackingNumber in refreshingTrackingNumbers,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -798,7 +797,7 @@ private fun ActiveList(
     onOrderClick: (Long) -> Unit,
     onGroupLongPress: (PackageGroup) -> Unit,
     onPackageLongPress: (TrackedPackage) -> Unit,
-    refreshingTrackingNumber: String?
+    refreshingTrackingNumbers: Set<String>
 ) {
     if (groups.isEmpty() && notYetSent.isEmpty()) {
         EmptyState(
@@ -817,8 +816,7 @@ private fun ActiveList(
                         pkg = pkg,
                         onClick = { onPackageClick(pkg.id) },
                         onLongClick = { onPackageLongPress(pkg) },
-                        isRefreshing = refreshingTrackingNumber != null &&
-                            refreshingTrackingNumber == pkg.trackingNumber,
+                        isRefreshing = pkg.trackingNumber in refreshingTrackingNumbers,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -833,8 +831,7 @@ private fun ActiveList(
                     onPackageClick = onPackageClick,
                     onOrderClick = onOrderClick,
                     onLongClick = { onGroupLongPress(group) },
-                    isRefreshing = refreshingTrackingNumber != null &&
-                        refreshingTrackingNumber == group.trackingNumber,
+                    isRefreshing = group.trackingNumber in refreshingTrackingNumbers,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)

@@ -8,4 +8,8 @@ class RefreshTrackingNumberUseCase @Inject constructor(
 ) {
     suspend operator fun invoke(trackingNumber: String): Result<Map<Long, Boolean>> =
         repository.refreshTrackingNumber(trackingNumber)
+
+    /** All of [trackingNumbers] in a single Cainiao request. */
+    suspend operator fun invoke(trackingNumbers: List<String>): Result<Map<Long, Boolean>> =
+        repository.refreshTrackingNumbers(trackingNumbers)
 }

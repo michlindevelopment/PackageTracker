@@ -59,6 +59,14 @@ interface PackageRepository {
      */
     suspend fun refreshTrackingNumber(trackingNumber: String): Result<Map<Long, Boolean>>
 
+    /**
+     * Refresh every package under [trackingNumbers] with ONE Cainiao request
+     * for the whole list (the endpoint takes comma-separated numbers).
+     * Returns package id → whether its status changed, for the packages
+     * Cainiao answered for. Fails only if the request itself failed.
+     */
+    suspend fun refreshTrackingNumbers(trackingNumbers: List<String>): Result<Map<Long, Boolean>>
+
     suspend fun getByExternalOrderId(externalOrderId: String): TrackedPackage?
 
     /**

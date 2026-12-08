@@ -4,6 +4,8 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.michlind.packagetracker.BuildConfig
 import com.michlind.packagetracker.data.api.CainiaoApiService
+import com.michlind.packagetracker.data.api.CainiaoPackageData
+import com.michlind.packagetracker.data.api.CainiaoResponse
 import com.michlind.packagetracker.data.api.MockCainiaoResponseGenerator
 import com.michlind.packagetracker.data.db.PackageDao
 import com.michlind.packagetracker.data.db.PackageEntity
@@ -131,65 +133,71 @@ class PackageRepositoryImpl @Inject constructor(
             if (!response.success || response.module.isNullOrEmpty()) {
                 return Result.failure(Exception("Tracking number not found"))
             }
-            val data = response.module[0]
-            val events = data.detailList?.map { trace ->
-                TrackingEvent(
-                    time = trace.time ?: 0L,
-                    timeStr = trace.timeStr.orEmpty(),
-                    description = trace.desc.orEmpty(),
-                    standardDescription = trace.standerdDesc.orEmpty(),
-                    actionCode = trace.actionCode.orEmpty(),
-                    groupDescription = trace.group?.nodeDesc,
-                    groupCurrentIconUrl = trace.group?.currentIconUrl,
-                    groupHistoryIconUrl = trace.group?.historyIconUrl
-                )
-            } ?: emptyList()
-
-            // Hand the whole trace (newest-first) to the mapper — it does its
-            // own advisory filtering, customs anchoring and milestone floor,
-            // so nothing is discarded before it gets a look.
-            val status = StatusMapper.deriveStatus(
-                actionCodes = events.map { it.actionCode },
-                progressRate = data.processInfo?.progressRate,
-                apiStatus = data.status
-            )
-
-            val destCarrier = data.destCpInfo?.let { cp ->
-                val name = cp.cpName?.trim().orEmpty()
-                if (name.isBlank()) null
-                else DestCarrierInfo(
-                    name = name,
-                    phone = cp.phone?.trim()?.ifBlank { null },
-                    url = cp.url?.trim()?.ifBlank { null },
-                    email = cp.email?.trim()?.ifBlank { null }
-                )
-            }
-
-            // Captured for the hidden debug screen. Re-serialize the parsed
-            // response (we don't have the raw bytes — Retrofit/Gson consume
-            // them). Loses any fields we don't model in CainiaoModels but
-            // covers every field the UI actually depends on.
-            val rawApiJson = runCatching { gson.toJson(response) }.getOrNull()
-
-            Result.success(
-                TrackingResult(
-                    status = status,
-                    statusDescription = data.statusDesc.orEmpty(),
-                    events = events,
-                    estimatedDeliveryTime = data.estimatedDeliveryTime,
-                    daysInTransit = data.daysNumber?.replace("\t", " "),
-                    originCountry = data.originCountry,
-                    destCountry = data.destCountry,
-                    progressRate = data.processInfo?.progressRate,
-                    destCarrier = destCarrier,
-                    rawApiJson = rawApiJson
-                )
-            )
+            Result.success(response.module[0].toTrackingResult())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    private fun CainiaoPackageData.toTrackingResult(): TrackingResult {
+        val data = this
+        val events = data.detailList?.map { trace ->
+            TrackingEvent(
+                time = trace.time ?: 0L,
+                timeStr = trace.timeStr.orEmpty(),
+                description = trace.desc.orEmpty(),
+                standardDescription = trace.standerdDesc.orEmpty(),
+                actionCode = trace.actionCode.orEmpty(),
+                groupDescription = trace.group?.nodeDesc,
+                groupCurrentIconUrl = trace.group?.currentIconUrl,
+                groupHistoryIconUrl = trace.group?.historyIconUrl
+            )
+        } ?: emptyList()
+
+        // Hand the whole trace (newest-first) to the mapper — it does its
+        // own advisory filtering, customs anchoring and milestone floor,
+        // so nothing is discarded before it gets a look.
+        val status = StatusMapper.deriveStatus(
+            actionCodes = events.map { it.actionCode },
+            progressRate = data.processInfo?.progressRate,
+            apiStatus = data.status
+        )
+
+        val destCarrier = data.destCpInfo?.let { cp ->
+            val name = cp.cpName?.trim().orEmpty()
+            if (name.isBlank()) null
+            else DestCarrierInfo(
+                name = name,
+                phone = cp.phone?.trim()?.ifBlank { null },
+                url = cp.url?.trim()?.ifBlank { null },
+                email = cp.email?.trim()?.ifBlank { null }
+            )
+        }
+
+        // Captured for the hidden debug screen. Re-serialize the parsed
+        // response (we don't have the raw bytes — Retrofit/Gson consume
+        // them). Loses any fields we don't model in CainiaoModels but
+        // covers every field the UI actually depends on. Wrapped as a
+        // one-entry response so a batched lookup stores the same shape
+        // as a single one.
+        val rawApiJson = runCatching {
+            gson.toJson(CainiaoResponse(module = listOf(data), success = true))
+        }.getOrNull()
+
+        return TrackingResult(
+            status = status,
+            statusDescription = data.statusDesc.orEmpty(),
+            events = events,
+            estimatedDeliveryTime = data.estimatedDeliveryTime,
+            daysInTransit = data.daysNumber?.replace("\t", " "),
+            originCountry = data.originCountry,
+            destCountry = data.destCountry,
+            progressRate = data.processInfo?.progressRate,
+            destCarrier = destCarrier,
+            rawApiJson = rawApiJson
+        )
     }
 
     override suspend fun refreshPackage(id: Long): Result<Boolean> {
@@ -241,43 +249,112 @@ class PackageRepositoryImpl @Inject constructor(
             return Result.failure(Exception("Package not found"))
         }
         return trackPackage(trackingNumber).map { tracking ->
-            // Read the rows AFTER the network call. The call takes seconds, and
-            // writing back a copy read before it would silently undo anything
-            // the user did meanwhile (mark received, rename, attach a photo).
-            val existingRows = dao.getByTrackingNumber(trackingNumber)
-            val now = System.currentTimeMillis()
-            val eventsJson = gson.toJson(tracking.events)
-            val firstEvent = tracking.events.firstOrNull()
-            existingRows.associate { existing ->
-                val statusChanged = existing.status != tracking.status.name
-                // Once Cainiao reports DELIVERED, automatically promote the
-                // package to "received" so it leaves the active list — saves
-                // the user from manually flipping the toggle on every parcel.
-                val nowDelivered = tracking.status == PackageStatus.DELIVERED
-                val updated = existing.copy(
-                    status = tracking.status.name,
-                    statusDescription = tracking.statusDescription,
-                    lastEventDescription = firstEvent?.description.orEmpty(),
-                    lastEventTime = firstEvent?.time ?: existing.lastEventTime,
-                    lastUpdated = now,
-                    eventsJson = eventsJson,
-                    estimatedDeliveryTime = tracking.estimatedDeliveryTime,
-                    daysInTransit = tracking.daysInTransit,
-                    originCountry = tracking.originCountry,
-                    destCountry = tracking.destCountry,
-                    progressRate = tracking.progressRate,
-                    destCarrierName = tracking.destCarrier?.name ?: existing.destCarrierName,
-                    destCarrierPhone = tracking.destCarrier?.phone ?: existing.destCarrierPhone,
-                    destCarrierUrl = tracking.destCarrier?.url ?: existing.destCarrierUrl,
-                    destCarrierEmail = tracking.destCarrier?.email ?: existing.destCarrierEmail,
-                    rawApiJson = tracking.rawApiJson ?: existing.rawApiJson,
-                    isReceived = existing.isReceived || nowDelivered,
-                    receivedAt = if (!existing.isReceived && nowDelivered) now else existing.receivedAt
-                )
-                dao.update(updated)
-                existing.id to statusChanged
+            applyTracking(trackingNumber, tracking)
+        }
+    }
+
+    override suspend fun refreshTrackingNumbers(
+        trackingNumbers: List<String>
+    ): Result<Map<Long, Boolean>> {
+        // Blank means "not shipped yet": never ask Cainiao about it (see
+        // refreshTrackingNumber).
+        var remaining = trackingNumbers.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val changes = mutableMapOf<Long, Boolean>()
+        return try {
+            // Normally one pass: everything goes out in a single request and
+            // every number comes back. The loop only repeats for numbers the
+            // response left out, in case Cainiao caps how many it answers at
+            // once, and stops as soon as a pass answers none of them.
+            while (remaining.isNotEmpty()) {
+                val answered = fetchBatch(remaining)
+                for ((tn, data) in answered) {
+                    changes += applyTracking(tn, data.toTrackingResult())
+                }
+                if (answered.isEmpty()) break
+                remaining = remaining - answered.keys
+                if (remaining.isNotEmpty()) delay(BATCH_FOLLOW_UP_GAP_MS)
+            }
+            Result.success(changes)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /** One request for all of [tns]; returns the entries keyed by the requested number. */
+    private suspend fun fetchBatch(tns: List<String>): Map<String, CainiaoPackageData> {
+        if (BuildConfig.DEBUG && mockPrefs.enabled.value) {
+            delay(1500)
+            return tns.mapNotNull { tn ->
+                MockCainiaoResponseGenerator.generate(tn).module?.firstOrNull()?.let { tn to it }
+            }.toMap()
+        }
+        val module = api.trackPackage(tns.joinToString(",")).module.orEmpty()
+        val requested = tns.associateBy { it.uppercase() }
+        val byNumber = mutableMapOf<String, CainiaoPackageData>()
+        module.forEach { data ->
+            requested[data.mailNo?.trim()?.uppercase()]?.let { byNumber[it] = data }
+        }
+        // Cainiao can echo a number back in another form (or not at all). When
+        // it answered for every number we sent, pair such an entry with the
+        // number in the same position instead of dropping it. This also keeps
+        // a lone lookup trusting its only entry, as it always has.
+        if (module.size == tns.size) {
+            module.forEachIndexed { i, data ->
+                val echoed = data.mailNo?.trim()?.uppercase()
+                if (echoed !in requested && tns[i] !in byNumber) byNumber[tns[i]] = data
             }
         }
+        return byNumber
+    }
+
+    /** Writes [tracking] to every row under [trackingNumber]; id → status changed. */
+    private suspend fun applyTracking(
+        trackingNumber: String,
+        tracking: TrackingResult
+    ): Map<Long, Boolean> {
+        // Read the rows AFTER the network call. The call takes seconds, and
+        // writing back a copy read before it would silently undo anything
+        // the user did meanwhile (mark received, rename, attach a photo).
+        val existingRows = dao.getByTrackingNumber(trackingNumber)
+        val now = System.currentTimeMillis()
+        val eventsJson = gson.toJson(tracking.events)
+        val firstEvent = tracking.events.firstOrNull()
+        return existingRows.associate { existing ->
+            val statusChanged = existing.status != tracking.status.name
+            // Once Cainiao reports DELIVERED, automatically promote the
+            // package to "received" so it leaves the active list — saves
+            // the user from manually flipping the toggle on every parcel.
+            val nowDelivered = tracking.status == PackageStatus.DELIVERED
+            val updated = existing.copy(
+                status = tracking.status.name,
+                statusDescription = tracking.statusDescription,
+                lastEventDescription = firstEvent?.description.orEmpty(),
+                lastEventTime = firstEvent?.time ?: existing.lastEventTime,
+                lastUpdated = now,
+                eventsJson = eventsJson,
+                estimatedDeliveryTime = tracking.estimatedDeliveryTime,
+                daysInTransit = tracking.daysInTransit,
+                originCountry = tracking.originCountry,
+                destCountry = tracking.destCountry,
+                progressRate = tracking.progressRate,
+                destCarrierName = tracking.destCarrier?.name ?: existing.destCarrierName,
+                destCarrierPhone = tracking.destCarrier?.phone ?: existing.destCarrierPhone,
+                destCarrierUrl = tracking.destCarrier?.url ?: existing.destCarrierUrl,
+                destCarrierEmail = tracking.destCarrier?.email ?: existing.destCarrierEmail,
+                rawApiJson = tracking.rawApiJson ?: existing.rawApiJson,
+                isReceived = existing.isReceived || nowDelivered,
+                receivedAt = if (!existing.isReceived && nowDelivered) now else existing.receivedAt
+            )
+            dao.update(updated)
+            existing.id to statusChanged
+        }
+    }
+
+    private companion object {
+        // Pause before re-asking for numbers a batched response left out.
+        const val BATCH_FOLLOW_UP_GAP_MS = 750L
     }
 
     // ─── Mappers ─────────────────────────────────────────────────────────────
