@@ -102,7 +102,10 @@
     domHoverPostDelayMs: 150,
     domScrapeTimeoutMs: 4000,
     domListingEnabled: true,
-    tabSettleMs: 1500
+    tabSettleMs: 1500,
+    settlePollIntervalMs: 100,
+    settleStableMs: 300,
+    iframePostLoadGraceMs: 2000
   };
   var CFG = (function () {
     var src = window.__AliImportConfig || {};
@@ -144,6 +147,40 @@
   }
 
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  // Cheap fingerprint of the order list currently on screen: how many cards,
+  // plus the start of the first and last card's text (which carries the order
+  // id and date). Used to notice "the list changed" without a full extract.
+  function orderCardCount() {
+    return document.querySelectorAll('.order-item').length;
+  }
+  function orderListSignature() {
+    var cards = document.querySelectorAll('.order-item');
+    if (cards.length === 0) return '0';
+    function head(el) { return (el.textContent || '').replace(/\s+/g, ' ').slice(0, 200); }
+    return cards.length + '|' + head(cards[0]) + '|' + head(cards[cards.length - 1]);
+  }
+
+  // Resolves as soon as isReady() has held for stableMs in a row, or at capMs
+  // whichever comes first. capMs is the old fixed wait, so the worst case is
+  // exactly as slow as before and the common case returns early.
+  function waitUntil(isReady, stableMs, capMs) {
+    return new Promise(function (resolve) {
+      var startedAt = now();
+      var readySince = 0;
+      function tick() {
+        var t = now();
+        if (t - startedAt >= capMs) { resolve(false); return; }
+        var ok = false;
+        try { ok = !!isReady(); } catch (_) {}
+        if (!ok) readySince = 0;
+        else if (!readySince) readySince = t;
+        else if (t - readySince >= stableMs) { resolve(true); return; }
+        setTimeout(tick, CFG.settlePollIntervalMs);
+      }
+      setTimeout(tick, CFG.settlePollIntervalMs);
+    });
+  }
 
   // High-resolution monotonic clock for timing spans. performance.now() is
   // immune to wall-clock adjustments; falls back to Date.now() on the off
@@ -269,7 +306,13 @@
   // The caller MUST NOT scrape when this returns false: a miss means the page
   // is still on its default "View all" view (the entire order history), and
   // expanding that pulls in hundreds of unwanted orders.
-  function clickTab(matchFn, debugName) {
+  //
+  // `fastSettle` lets the wait end as soon as the new tab's list has rendered
+  // instead of always sleeping tabSettleMs. Only pass it when the list on
+  // screen before the click is known to be finished (i.e. a previous tab was
+  // already scraped): on the very first click the default view may still be
+  // rendering, and its own changes would be mistaken for the new tab's list.
+  function clickTab(matchFn, debugName, fastSettle) {
     return new Promise(function (resolve) {
       var tabs = document.querySelectorAll('.comet-tabs-nav-item, [role="tab"]');
       if (tabs.length === 0) {
@@ -285,6 +328,7 @@
         labels.push(raw);
         var norm = raw.toLowerCase().replace(/\s+/g, ' ').trim();
         if (matchFn(norm)) {
+          var sigBefore = orderListSignature();
           console.log('[Ali] clicking "' + raw + '" tab (matched ' + debugName + ')');
           dlog('tab="' + debugName + '" MATCHED label="' + raw + '"');
           try { t.scrollIntoView({ block: 'center' }); } catch (_) {}
@@ -293,7 +337,26 @@
           }
           // Fallback to native click in case React's handler is bound on click only.
           try { t.click(); } catch (_) {}
-          setTimeout(function () { resolve(true); }, CFG.tabSettleMs);
+          if (!fastSettle) {
+            setTimeout(function () { resolve(true); }, CFG.tabSettleMs);
+            return;
+          }
+          // Settled = a non-empty list that differs from the previous tab's
+          // and has stopped changing. An empty list never counts: it may be
+          // the gap between the old list clearing and the new one arriving,
+          // so a genuinely empty tab waits the full tabSettleMs as before.
+          var clickedAt = now();
+          var lastSig = sigBefore;
+          waitUntil(function () {
+            var sig = orderListSignature();
+            if (sig === '0' || sig === sigBefore) return false;
+            if (sig !== lastSig) { lastSig = sig; return false; }
+            return true;
+          }, CFG.settleStableMs, CFG.tabSettleMs).then(function (early) {
+            dlog('tab="' + debugName + '" settled ' + (early ? 'early' : 'at-cap') +
+              ' after ' + fmtMs(now() - clickedAt));
+            resolve(true);
+          });
           return;
         }
       }
@@ -1203,6 +1266,12 @@
       // analytics/tracker scripts we don't need), so polling from src-set below
       // catches it early.
       iframe.onload = function () {
+        // This iframe is reused, so ignore a load event that belongs to the
+        // previous order's page (same check as the stale-read guard above).
+        try {
+          var h = (iframe.contentWindow && iframe.contentWindow.location.href) || '';
+          if (h && /tradeOrderId=\d+/.test(h) && h.indexOf(orderId) === -1) return;
+        } catch (_) {}
         onloadAt = now();
         tryRead('onload');
       };
@@ -1212,11 +1281,19 @@
         if (resolved) return;
         tries++;
         if (tryRead('poll-' + tries)) return;
-        if (tries >= CFG.iframePollMaxTries) {
+        // The page finished loading a while ago and still shows no tracking
+        // number: this order has none to show (yet). Stop here instead of
+        // polling out the full budget, which cost ~10s per such order on
+        // every sync. A page that is merely slow has not fired onload, so it
+        // keeps the full budget.
+        var loadedNoNumber = onloadAt && (now() - onloadAt) >= CFG.iframePostLoadGraceMs;
+        if (loadedNoNumber || tries >= CFG.iframePollMaxTries) {
           if (!resolved) {
             resolved = true;
             clearTimeout(hardTimer);
-            console.log('[Ali] iframe order=' + orderId + ' tn=<null> tries=' + tries);
+            console.log('[Ali] iframe order=' + orderId + ' tn=<null> tries=' + tries +
+              (loadedNoNumber ? ' (loaded, no number)' : ' (poll budget)') +
+              ' t=' + (now() - startedAt) + 'ms');
             resolve(null);
           }
           return;
@@ -1337,7 +1414,14 @@
     // "View more" button until none is left or until maxPasses passes.
     // maxPasses is per-tab so the user can pull deep history from one tab
     // without paying for it on the others (Processed defaults to 1).
-    function expandAndExtract(maxPasses, debugName) {
+    // `quietUntil` is the earliest time at which "no View more button on
+    // screen" may be trusted as "this was the last page". The waits below end
+    // early once new cards show up, but the button for the next page can
+    // render a moment after the cards do — and wrongly calling a tab complete
+    // truncates the listing (and, for Processing, makes the app treat the
+    // unlisted orders as cancelled). So that one decision always waits out
+    // the original fixed delay since the last click.
+    function expandAndExtract(maxPasses, debugName, quietUntil) {
       return new Promise(function (resolve) {
         // resolve(true) = every page of the tab was ingested; resolve(false)
         // = stopped at the pass budget with a "View more" still on screen.
@@ -1381,6 +1465,8 @@
           try { window.scrollTo(0, document.body.scrollHeight); } catch (_) {}
           var hits = findExpanders();
           if (hits.length === 0) {
+            var quietLeft = quietUntil - now();
+            if (quietLeft > 0) { setTimeout(step, quietLeft); return; }
             console.log('[Ali] no expander button — listing complete pass=' + clickPasses);
             dlog('tab="' + debugName + '" DONE reason=no-more-button pagesOpened=' +
               clickPasses + ' tabTotal=' + tabAdded);
@@ -1401,7 +1487,17 @@
               console.log('[Ali] click failed: ' + (e && e.message));
             }
           }
-          setTimeout(step, CFG.expandClickDelayMs);
+          // Move on as soon as the new page's cards are in (count grew and
+          // stopped growing) instead of always sleeping expandClickDelayMs.
+          var cardsBefore = orderCardCount();
+          var lastCount = cardsBefore;
+          quietUntil = now() + CFG.expandClickDelayMs;
+          waitUntil(function () {
+            var c = orderCardCount();
+            if (c <= cardsBefore) return false;
+            if (c !== lastCount) { lastCount = c; return false; }
+            return true;
+          }, CFG.settleStableMs, CFG.expandClickDelayMs).then(step);
         }
         step();
       });
@@ -1425,7 +1521,10 @@
         dlog('tab="' + debugName + '" START budget=' + maxPasses +
           ' grandTotalBefore=' + before);
         try { BRIDGE.onProgress('Loading "' + debugName + '" orders…'); } catch (_) {}
-        return clickTab(matcher, debugName).then(function (matched) {
+        // Fast settle only once an earlier tab has been scraped, so the list
+        // on screen before this click is known to be finished rendering.
+        var clickedAt = now();
+        return clickTab(matcher, debugName, tabsMatched > 0).then(function (matched) {
           // No fallback: if the tab wasn't found we are still on the default
           // "View all" view (the full order history). Scraping it here was the
           // bug that imported 300+ orders — so skip the tab entirely instead.
@@ -1436,7 +1535,8 @@
             return;
           }
           tabsMatched++;
-          return expandAndExtract(maxPasses, debugName).then(function (complete) {
+          return expandAndExtract(maxPasses, debugName, clickedAt + CFG.tabSettleMs)
+            .then(function (complete) {
             if (matcher === isProcessingLabel) processingFullyListed = !!complete;
             var tabMs = now() - tabStart;
             console.log('[Ali] "' + debugName + '" done, total=' + all.length +

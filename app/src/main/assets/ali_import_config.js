@@ -11,6 +11,11 @@ window.__AliImportConfig = {
   // After clicking a tab, wait this long for AliExpress to render the new
   // list before starting expansion / extraction.
   tabSettleMs: 1500,
+  // tabSettleMs and expandClickDelayMs are now upper bounds: the script moves
+  // on as soon as the list has visibly changed and then held still for
+  // settleStableMs, checking every settlePollIntervalMs.
+  settlePollIntervalMs: 100,
+  settleStableMs: 300,
 
   // Listing pagination (legacy API path).
   listPageSize: 20,
@@ -37,6 +42,10 @@ window.__AliImportConfig = {
   // soon as it renders instead of waiting for trackers/analytics to finish.
   iframePollIntervalMs: 250,
   iframePollMaxTries: 40,
+  // Once the tracking page has finished loading, keep looking for the number
+  // only this much longer before giving up on the order. Pages still loading
+  // keep the full poll budget above.
+  iframePostLoadGraceMs: 2000,
   // Legacy hover scrape — kept off by default; enable only if iframe path fails.
   domHoverPollIntervalMs: 100,
   domHoverPollMaxTries: 30,
