@@ -180,14 +180,12 @@ dependencies {
 //
 //   AliTrack.apk              the app, under its real name. The website links
 //                             here and CheckForUpdateUseCase prefers it.
-//   app-release.apk           the SAME bytes under the old name, kept only so
-//                             installs of 1.3.1 and earlier can still find an
-//                             update — their updater matches that exact string
-//                             and gives up silently if it is missing. Removable
-//                             once nobody is left on <= 1.3.1; anyone still on
-//                             an older build when it goes is stranded for good.
 //   AliTrack-SMS-Plugin.apk   the companion that holds READ_SMS. Named for
 //                             humans because users download it by hand.
+//
+// The app is no longer duplicated as app-release.apk. Installs of 1.3.1 and
+// earlier match that exact name, so their in-app updater finds nothing on
+// releases built from here on; they update by installing AliTrack.apk by hand.
 //
 // They ship together rather than the plugin getting its own GitHub Release,
 // and that is a deliberate safety choice. GitHub grants "Latest" to exactly one
@@ -221,7 +219,6 @@ val stageReleaseApks by tasks.registering {
         dest.mkdirs()
         val staged = listOf(
             appApk.get().asFile to "AliTrack.apk",
-            appApk.get().asFile to "app-release.apk",
             pluginApk to "AliTrack-SMS-Plugin.apk"
         )
         staged.forEach { (src, publishedName) ->
@@ -251,7 +248,6 @@ val publishRelease by tasks.registering(Exec::class) {
     commandLine(
         "gh", "release", "create", tag,
         staged.file("AliTrack.apk").asFile.absolutePath,
-        staged.file("app-release.apk").asFile.absolutePath,
         staged.file("AliTrack-SMS-Plugin.apk").asFile.absolutePath,
         "--title", tag,
         "--generate-notes"
