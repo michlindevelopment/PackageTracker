@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
@@ -133,6 +134,7 @@ fun HomeScreen(
     onSettingsClick: () -> Unit,
     onSearchClick: () -> Unit = {},
     onStatisticsClick: () -> Unit = {},
+    onAwaitingPickupClick: () -> Unit = {},
     onSignInToAliExpress: () -> Unit,
     onVerifyCaptcha: (trackingNumber: String) -> Unit,
     refreshAndShowInTransit: Boolean = false,
@@ -594,6 +596,7 @@ fun HomeScreen(
                 onSortSelected = { viewModel.setSortMode(it) },
                 onSearch = onSearchClick,
                 onStatistics = onStatisticsClick,
+                onAwaitingPickup = onAwaitingPickupClick,
                 onSettings = onSettingsClick,
                 onClose = { scope.launch { drawerState.close() } }
             )
@@ -1100,6 +1103,7 @@ private fun AppDrawerContent(
     onSortSelected: (SortMode) -> Unit,
     onSearch: () -> Unit,
     onStatistics: () -> Unit,
+    onAwaitingPickup: () -> Unit,
     onSettings: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -1122,6 +1126,13 @@ private fun AppDrawerContent(
                 icon = { Icon(Icons.Default.Search, contentDescription = null) },
                 selected = false,
                 onClick = { onClose(); onSearch() },
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+            NavigationDrawerItem(
+                label = { Text("Awaiting pickup") },
+                icon = { Icon(Icons.Default.Storefront, contentDescription = null) },
+                selected = false,
+                onClick = { onClose(); onAwaitingPickup() },
                 modifier = Modifier.padding(horizontal = 12.dp)
             )
             NavigationDrawerItem(
