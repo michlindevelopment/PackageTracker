@@ -14,6 +14,7 @@ sealed class Screen(val route: String) {
     }
     data object Search : Screen("search")
     data object Statistics : Screen("statistics")
+    data object AwaitingPickup : Screen("awaiting_pickup")
     data object Settings : Screen("settings")
     data object AliLogin : Screen("aliexpress_login")
     data object Captcha : Screen("captcha/{trackingNumber}") {

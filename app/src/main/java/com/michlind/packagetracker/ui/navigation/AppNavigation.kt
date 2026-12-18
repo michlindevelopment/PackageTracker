@@ -24,6 +24,7 @@ import com.michlind.packagetracker.ui.captcha.CaptchaScreen
 import com.michlind.packagetracker.ui.debug.RawResponseScreen
 import com.michlind.packagetracker.ui.detail.DetailScreen
 import com.michlind.packagetracker.ui.home.HomeScreen
+import com.michlind.packagetracker.ui.pickup.AwaitingPickupScreen
 import com.michlind.packagetracker.ui.search.SearchScreen
 import com.michlind.packagetracker.ui.settings.SettingsScreen
 import com.michlind.packagetracker.ui.statistics.StatisticsScreen
@@ -91,6 +92,9 @@ fun AppNavigation(startPackageId: Long? = null, sharedImageUri: Uri? = null) {
                 onStatisticsClick = {
                     navController.navigateFromUser(Screen.Statistics.route)
                 },
+                onAwaitingPickupClick = {
+                    navController.navigateFromUser(Screen.AwaitingPickup.route)
+                },
                 onSignInToAliExpress = {
                     navController.navigateFromUser(Screen.AliLogin.route)
                 },
@@ -117,6 +121,16 @@ fun AppNavigation(startPackageId: Long? = null, sharedImageUri: Uri? = null) {
         composable(Screen.Statistics.route) {
             StatisticsScreen(
                 onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(Screen.AwaitingPickup.route) {
+            AwaitingPickupScreen(
+                onBack = { navController.popBackStack() },
+                // One row is one parcel, so open it whole (combined view).
+                onPackageClick = { id ->
+                    navController.navigateFromUser(Screen.Detail.createRoute(id))
+                }
             )
         }
 
