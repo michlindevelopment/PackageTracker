@@ -9,6 +9,7 @@ import com.michlind.packagetracker.data.api.CainiaoResponse
 import com.michlind.packagetracker.data.api.MockCainiaoResponseGenerator
 import com.michlind.packagetracker.data.db.PackageDao
 import com.michlind.packagetracker.data.db.PackageEntity
+import com.michlind.packagetracker.data.db.TrackingSmsDao
 import com.michlind.packagetracker.data.preferences.MockTrackingPreferenceRepository
 import com.michlind.packagetracker.domain.model.DestCarrierInfo
 import com.michlind.packagetracker.domain.model.PackageStatus
@@ -16,6 +17,7 @@ import com.michlind.packagetracker.domain.model.TrackedPackage
 import com.michlind.packagetracker.domain.model.TrackingEvent
 import com.michlind.packagetracker.domain.model.TrackingResult
 import com.michlind.packagetracker.domain.repository.PackageRepository
+import com.michlind.packagetracker.util.PickupSms
 import com.michlind.packagetracker.util.StatusMapper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -29,6 +31,7 @@ import javax.inject.Singleton
 @Singleton
 class PackageRepositoryImpl @Inject constructor(
     private val dao: PackageDao,
+    private val smsDao: TrackingSmsDao,
     private val api: CainiaoApiService,
     private val gson: Gson,
     private val mockPrefs: MockTrackingPreferenceRepository
@@ -322,13 +325,20 @@ class PackageRepositoryImpl @Inject constructor(
         val eventsJson = gson.toJson(tracking.events)
         val firstEvent = tracking.events.firstOrNull()
         return existingRows.associate { existing ->
-            val statusChanged = existing.status != tracking.status.name
+            // Cainiao never hears about the pickup scan for some parcels; the
+            // courier's SMS, if we have one cached, fills that in.
+            val status = PickupSms.resolve(
+                status = tracking.status,
+                latestEventTime = firstEvent?.time ?: 0L,
+                messages = smsFor(existing)
+            )
+            val statusChanged = existing.status != status.name
             // Once Cainiao reports DELIVERED, automatically promote the
             // package to "received" so it leaves the active list — saves
             // the user from manually flipping the toggle on every parcel.
-            val nowDelivered = tracking.status == PackageStatus.DELIVERED
+            val nowDelivered = status == PackageStatus.DELIVERED
             val updated = existing.copy(
-                status = tracking.status.name,
+                status = status.name,
                 statusDescription = tracking.statusDescription,
                 lastEventDescription = firstEvent?.description.orEmpty(),
                 lastEventTime = firstEvent?.time ?: existing.lastEventTime,
@@ -350,6 +360,36 @@ class PackageRepositoryImpl @Inject constructor(
             dao.update(updated)
             existing.id to statusChanged
         }
+    }
+
+    /** Cached SMS mentioning this package's tracking number or its local-courier one. */
+    private suspend fun smsFor(pkg: PackageEntity): List<PickupSms.Message> {
+        val numbers = listOfNotNull(
+            pkg.trackingNumber.takeIf { it.isNotBlank() },
+            pkg.localTrackingNumber?.takeIf { it.isNotBlank() }
+        )
+        if (numbers.isEmpty()) return emptyList()
+        return runCatching { smsDao.getForTrackingNumbers(numbers) }
+            .getOrDefault(emptyList())
+            .map { PickupSms.Message(it.body, it.timestamp) }
+    }
+
+    override suspend fun applySmsPickupStatus(): Set<Long> {
+        val changed = mutableSetOf<Long>()
+        for (pkg in dao.getPackagesEligibleForRefresh()) {
+            if (pkg.isReceived) continue
+            val current = runCatching { PackageStatus.valueOf(pkg.status) }.getOrNull() ?: continue
+            val resolved = PickupSms.resolve(current, pkg.lastEventTime, smsFor(pkg))
+            if (resolved == current) continue
+            // Re-read before writing: only the status moves, and the row may
+            // have changed since the list was loaded.
+            val fresh = dao.getById(pkg.id) ?: continue
+            if (fresh.status != pkg.status || fresh.isReceived) continue
+            dao.update(fresh.copy(status = resolved.name))
+            cache[pkg.id]?.let { cache[pkg.id] = it.copy(status = resolved) }
+            changed += pkg.id
+        }
+        return changed
     }
 
     private companion object {

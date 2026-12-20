@@ -20,10 +20,10 @@ object Changelog {
     data class Item(val kind: Kind, val text: String)
 
     val ITEMS: List<Item> = listOf(
-        Item(Kind.BUGFIX, "Orders you cancel on AliExpress before they ship are now removed from To Ship on your next sync."),
-        Item(Kind.BUGFIX, "A package you edited and marked received no longer comes back as a new package after a sync."),
-        Item(Kind.BUGFIX, "When several orders travel in one parcel and you already marked it received, an order that joins that parcel later now goes straight to Received."),
-        Item(Kind.BUGFIX, "Marking a package received while a sync is running is no longer undone by that sync."),
-        Item(Kind.BUGFIX, "A package no longer shows as arrived at customs in your country when the import paperwork was only filed in advance.")
+        Item(Kind.NEW, "When the local courier texts you that a package is waiting, it now shows as Awaiting Pickup, even if the tracking itself never updates. Needs the SMS plugin."),
+        Item(Kind.NEW, "You get a notification when a pickup text moves a package to Awaiting Pickup."),
+        Item(Kind.IMPROVEMENT, "Syncing is faster and asks for the Cainiao verification less often: all packages are now checked in one request."),
+        Item(Kind.IMPROVEMENT, "The AliExpress import finishes sooner."),
+        Item(Kind.IMPROVEMENT, "Sorting by arriving soonest now goes by how far along each package is.")
     )
 }

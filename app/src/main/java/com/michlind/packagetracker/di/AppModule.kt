@@ -3,6 +3,7 @@ package com.michlind.packagetracker.di
 import com.google.gson.Gson
 import com.michlind.packagetracker.data.api.CainiaoApiService
 import com.michlind.packagetracker.data.db.PackageDao
+import com.michlind.packagetracker.data.db.TrackingSmsDao
 import com.michlind.packagetracker.data.preferences.MockTrackingPreferenceRepository
 import com.michlind.packagetracker.data.repository.PackageRepositoryImpl
 import com.michlind.packagetracker.domain.repository.PackageRepository
@@ -20,8 +21,9 @@ object AppModule {
     @Singleton
     fun providePackageRepository(
         dao: PackageDao,
+        smsDao: TrackingSmsDao,
         api: CainiaoApiService,
         gson: Gson,
         mockPrefs: MockTrackingPreferenceRepository
-    ): PackageRepository = PackageRepositoryImpl(dao, api, gson, mockPrefs)
+    ): PackageRepository = PackageRepositoryImpl(dao, smsDao, api, gson, mockPrefs)
 }

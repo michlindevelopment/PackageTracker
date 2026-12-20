@@ -749,6 +749,9 @@ class HomeViewModel @Inject constructor(
                                 .getOrDefault(emptyList())
                         }
                         smsRepository.scanForTrackingNumbers(tnsForRefresh + localTns)
+                        // A courier's "waiting for you" SMS moves the package
+                        // to Awaiting Pickup when Cainiao never got the scan.
+                        withContext(Dispatchers.IO) { repository.applySmsPickupStatus() }
                     }
                 }
 

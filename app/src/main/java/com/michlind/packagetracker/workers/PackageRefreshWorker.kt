@@ -10,6 +10,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.michlind.packagetracker.data.preferences.NotificationPreferenceRepository
+import com.michlind.packagetracker.data.repository.SmsRepository
 import com.michlind.packagetracker.domain.repository.AUTO_REFRESH_MIN_AGE_MS
 import com.michlind.packagetracker.domain.repository.PackageRepository
 import com.michlind.packagetracker.util.NotificationUtils
@@ -22,6 +23,7 @@ class PackageRefreshWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted params: WorkerParameters,
     private val repository: PackageRepository,
+    private val smsRepository: SmsRepository,
     private val notificationPrefs: NotificationPreferenceRepository
 ) : CoroutineWorker(context, params) {
 
@@ -30,13 +32,34 @@ class PackageRefreshWorker @AssistedInject constructor(
             // Skip what the app (or the previous run) looked up recently, so
             // the hourly run doesn't repeat a sync the user just did.
             val staleBefore = System.currentTimeMillis() - AUTO_REFRESH_MIN_AGE_MS
-            val packages = repository.getPackagesEligibleForRefresh()
-                .filter { it.lastUpdated < staleBefore }
+            val eligible = repository.getPackagesEligibleForRefresh()
+            val notify = notificationPrefs.enabled.value
+
+            // The courier's pickup SMS can arrive when Cainiao has nothing new,
+            // so look for it on every run, not only when a lookup is due.
+            // No-op without the SMS plugin.
+            runCatching {
+                smsRepository.scanForTrackingNumbers(
+                    eligible.map { it.trackingNumber } + repository.getActiveLocalTrackingNumbers()
+                )
+                val moved = repository.applySmsPickupStatus()
+                if (notify) eligible.filter { it.id in moved }.forEach { pkg ->
+                    val updated = repository.getPackageById(pkg.id)
+                    NotificationUtils.sendStatusUpdateNotification(
+                        context = applicationContext,
+                        packageId = pkg.id,
+                        packageName = pkg.name.ifBlank { pkg.trackingNumber },
+                        newStatus = updated?.status?.displayName ?: "Updated",
+                        photoUri = updated?.photoUri ?: pkg.photoUri
+                    )
+                }
+            }
+
+            val packages = eligible.filter { it.lastUpdated < staleBefore }
             if (packages.isEmpty()) return Result.success()
 
             // One request for every package, same as the home screen's sync.
             // If Cainiao's bot wall blocks it, the next hourly run tries again.
-            val notify = notificationPrefs.enabled.value
             repository.refreshTrackingNumbers(packages.map { it.trackingNumber })
                 .onSuccess { changes ->
                     packages.forEach { pkg ->

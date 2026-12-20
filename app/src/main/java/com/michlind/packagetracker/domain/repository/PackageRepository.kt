@@ -67,6 +67,14 @@ interface PackageRepository {
      */
     suspend fun refreshTrackingNumbers(trackingNumbers: List<String>): Result<Map<Long, Boolean>>
 
+    /**
+     * Re-read the cached SMS and move packages whose courier texted a pickup
+     * notice to Awaiting Pickup (see PickupSms). Call after an SMS scan, so a
+     * notice that just arrived shows without waiting for the next Cainiao
+     * lookup. Returns the ids whose status changed.
+     */
+    suspend fun applySmsPickupStatus(): Set<Long>
+
     suspend fun getByExternalOrderId(externalOrderId: String): TrackedPackage?
 
     /**

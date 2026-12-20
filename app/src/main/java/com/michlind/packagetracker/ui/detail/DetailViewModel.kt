@@ -111,6 +111,12 @@ class DetailViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** After an SMS scan: a pickup notice may have changed the status; show it. */
+    private suspend fun applyPickupSms(packageId: Long) {
+        val changed = runCatching { repository.applySmsPickupStatus() }.getOrDefault(emptySet())
+        if (changed.isNotEmpty()) load(packageId)
+    }
+
     fun load(packageId: Long) {
         viewModelScope.launch {
             // Don't force back to Loading — if we already rendered a cached
@@ -155,6 +161,7 @@ class DetailViewModel @Inject constructor(
             }
             if (normalized != null) {
                 smsRepository.scanForTrackingNumbers(listOf(normalized))
+                applyPickupSms(packageId)
             }
         }
     }
@@ -173,6 +180,7 @@ class DetailViewModel @Inject constructor(
         if (tns.isEmpty()) return
         viewModelScope.launch {
             smsRepository.scanForTrackingNumbers(tns)
+            (_uiState.value as? DetailUiState.Success)?.pkg?.id?.let { applyPickupSms(it) }
         }
     }
 

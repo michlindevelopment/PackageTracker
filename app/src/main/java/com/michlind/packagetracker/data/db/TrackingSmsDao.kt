@@ -32,6 +32,10 @@ interface TrackingSmsDao {
     )
     fun observeForTrackingNumbers(trackingNumbers: List<String>): Flow<List<TrackingSmsEntity>>
 
+    /** One-shot read of the cached hits for any of [trackingNumbers]. */
+    @Query("SELECT * FROM tracking_sms WHERE trackingNumber IN (:trackingNumbers)")
+    suspend fun getForTrackingNumbers(trackingNumbers: List<String>): List<TrackingSmsEntity>
+
     /**
      * Upsert. The unique (trackingNumber, smsId) index makes re-scans
      * idempotent — re-inserting the same message just refreshes the row.
