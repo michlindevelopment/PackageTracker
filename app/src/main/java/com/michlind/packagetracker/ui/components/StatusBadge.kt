@@ -44,7 +44,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.michlind.packagetracker.domain.cloudsync.AssistantStage
+import com.michlind.packagetracker.domain.cloudsync.AssistantStages
 import com.michlind.packagetracker.domain.model.PackageStatus
+import com.michlind.packagetracker.domain.model.TrackedPackage
 import com.michlind.packagetracker.ui.theme.StatusAwaitingPickup
 import com.michlind.packagetracker.ui.theme.StatusCustoms
 import com.michlind.packagetracker.ui.theme.StatusCustomsExport
@@ -62,9 +65,12 @@ import com.michlind.packagetracker.ui.theme.StatusUnknown
 fun StatusBadge(
     status: PackageStatus,
     modifier: Modifier = Modifier,
-    isRefreshing: Boolean = false
+    isRefreshing: Boolean = false,
+    // Overrides the status's own text, color and icon (see [statusLook]).
+    look: StatusLook? = null
 ) {
-    val (color, icon) = status.colorAndIcon()
+    val color = look?.color ?: status.colorAndIcon().first
+    val icon = look?.icon ?: status.colorAndIcon().second
     // Wrap so width/height changes — refresh toggling, or the status text
     // changing (e.g. "Shipped" → "Local Courier") — animate smoothly instead
     // of snapping.
@@ -135,7 +141,7 @@ fun StatusBadge(
             )
             Spacer(Modifier.width(4.dp))
             Text(
-                text = status.displayName,
+                text = look?.label ?: status.displayName,
                 color = color,
                 fontSize = 11.sp,
                 style = MaterialTheme.typography.labelMedium
@@ -158,6 +164,29 @@ private fun StatusBadgePreview() {
             PackageStatus.entries.forEach { status ->
                 StatusBadge(status = status)
             }
+        }
+    }
+}
+
+/** How a package's status is shown: its text, color and icon. */
+data class StatusLook(val label: String, val color: Color, val icon: ImageVector)
+
+/**
+ * The status of this package as every screen shows it. A package the user's
+ * assistant added uses the plain wording of [AssistantStages] until the
+ * carrier has events for it; every other package uses its status as is.
+ */
+fun TrackedPackage.statusLook(): StatusLook {
+    val (color, icon) = status.colorAndIcon()
+    if (!AssistantStages.applies(this)) return StatusLook(status.displayName, color, icon)
+    val label = AssistantStages.label(this)
+    return when {
+        AssistantStages.isProblem(this) -> StatusLook(label, color, icon)
+        else -> when (AssistantStages.currentStage(this)) {
+            null -> StatusLook(label, StatusUnknown, Icons.Default.HourglassEmpty)
+            // A truck, not the plane the carrier statuses use.
+            AssistantStage.ON_THE_WAY -> StatusLook(label, StatusInTransit, Icons.Default.LocalShipping)
+            else -> StatusLook(label, color, icon)
         }
     }
 }

@@ -1,0 +1,13 @@
+{
+  "fields": {
+    "type": {"stringValue": "update_tracking"},
+    "request_id": {"stringValue": "3f2b8c1e-7a4d-4e9b-a1c6-5d0e9f8b7a63"},
+    "package_id": {"stringValue": "123"},
+    "package_status": {"stringValue": "OUT_FOR_DELIVERY"},
+    "event_text": {"stringValue": "Out for delivery today"},
+    "event_at": {"timestampValue": "2026-01-05T07:15:00Z"},
+    "courier": {"stringValue": "Example Post"},
+    "status": {"stringValue": "pending"},
+    "created_at": {"timestampValue": "2026-01-01T12:00:00Z"}
+  }
+}

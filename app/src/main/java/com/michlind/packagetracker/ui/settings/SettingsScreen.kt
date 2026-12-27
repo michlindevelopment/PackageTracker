@@ -1,5 +1,6 @@
 package com.michlind.packagetracker.ui.settings
 
+import androidx.compose.foundation.layout.heightIn
 import com.michlind.packagetracker.BuildConfig
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -77,6 +78,7 @@ import com.michlind.packagetracker.domain.model.ThemePreference
 fun SettingsScreen(
     onBack: () -> Unit,
     onSignInToAliExpress: () -> Unit,
+    onOpenAssistant: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val theme by viewModel.theme.collectAsStateWithLifecycle()
@@ -90,6 +92,20 @@ fun SettingsScreen(
     val processedPages by viewModel.processedPages.collectAsStateWithLifecycle()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsStateWithLifecycle()
     val syncOnResumeEnabled by viewModel.syncOnResumeEnabled.collectAsStateWithLifecycle()
+    val combinedCardsOpen by viewModel.combinedCardsOpen.collectAsStateWithLifecycle()
+    // Debug builds only: looking at the list here does not mark it as seen.
+    var showChangelog by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    if (BuildConfig.DEBUG && showChangelog) {
+        com.michlind.packagetracker.ui.home.WhatsNewDialog(
+            version = BuildConfig.VERSION_NAME,
+            items = com.michlind.packagetracker.ui.changelog.Changelog.ITEMS,
+            onDismiss = { showChangelog = false },
+            onHighlightAction = {
+                showChangelog = false
+                onOpenAssistant()
+            }
+        )
+    }
     val mockTrackingEnabled by viewModel.mockTrackingEnabled.collectAsStateWithLifecycle()
     var showBudgetSheet by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -297,6 +313,24 @@ fun SettingsScreen(
                 Switch(
                     checked = syncOnResumeEnabled,
                     onCheckedChange = { viewModel.setSyncOnResumeEnabled(it) }
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+            CombinedPackagesSetting(
+                open = combinedCardsOpen,
+                onChange = { viewModel.setCombinedCardsOpen(it) }
+            )
+
+            if (BuildConfig.DEBUG) {
+                Spacer(Modifier.height(12.dp))
+                androidx.compose.material3.OutlinedButton(onClick = { showChangelog = true }) {
+                    Text("Show changelog")
+                }
+                Text(
+                    text = "Debug: opens the What's New list of this build.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
                 )
             }
 
@@ -888,5 +922,36 @@ private fun ThemeOption(
             modifier = Modifier.size(20.dp)
         )
         Text(label, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/** How combined-package cards start in the list; the chevron on a card still opens or closes it. */
+@Composable
+fun CombinedPackagesSetting(open: Boolean, onChange: (Boolean) -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(text = "Combined packages", style = MaterialTheme.typography.bodyLarge)
+        Text(
+            text = "How packages that arrive together start in the list. " +
+                "The arrow on a card opens or closes it.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+        )
+        listOf(false to "Closed", true to "Open, with their items").forEach { (value, label) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .selectable(
+                        selected = open == value,
+                        role = androidx.compose.ui.semantics.Role.RadioButton,
+                        onClick = { onChange(value) }
+                    ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                androidx.compose.material3.RadioButton(selected = open == value, onClick = null)
+                Spacer(Modifier.size(12.dp))
+                Text(text = label, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
     }
 }

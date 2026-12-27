@@ -19,6 +19,20 @@ val hasReleaseSigning = listOf(
     signingStoreFile, signingStorePassword, signingKeyAlias, signingKeyPassword
 ).all { !it.isNullOrBlank() }
 
+// Cloud sync is optional. Its Firebase project is described by four values in
+// firebase.properties (not committed, see firebase.properties.example). Without
+// the file every value is "" and the feature reports "Not available in this
+// build"; nothing else in the app changes. The google-services plugin is
+// deliberately not used, so no google-services.json is needed either.
+val firebaseProps = Properties().apply {
+    val f = rootProject.file("firebase.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun firebaseValue(key: String): String {
+    val value = firebaseProps.getProperty(key, "").trim()
+    return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+}
+
 // Version is stored in version.properties (committed). The patch number
 // auto-bumps whenever `publishRelease` is invoked; major/minor are edited
 // by hand. versionCode is derived as major*10000 + minor*100 + patch so
@@ -43,6 +57,12 @@ if (isPublishing) {
 val computedVersionName = "$versionMajor.$versionMinor.$versionPatch"
 val computedVersionCode = versionMajor * 10000 + versionMinor * 100 + versionPatch
 
+// Room writes each database version's schema here; the migration test
+// compares a migrated database against it.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 android {
     namespace = "com.michlind.packagetracker"
     compileSdk = 36
@@ -56,6 +76,11 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
+
+        buildConfigField("String", "FIREBASE_PROJECT_ID", firebaseValue("projectId"))
+        buildConfigField("String", "FIREBASE_APPLICATION_ID", firebaseValue("applicationId"))
+        buildConfigField("String", "FIREBASE_API_KEY", firebaseValue("apiKey"))
+        buildConfigField("String", "FIREBASE_WEB_CLIENT_ID", firebaseValue("webClientId"))
     }
 
     signingConfigs {
@@ -72,6 +97,12 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            // Firebase registers the .debug package as an app of its own.
+            // Falls back to the release app id when no debug one is given.
+            buildConfigField(
+                "String", "FIREBASE_APPLICATION_ID",
+                firebaseValue(if (firebaseProps.getProperty("applicationIdDebug", "").isBlank()) "applicationId" else "applicationIdDebug")
+            )
         }
         release {
             isMinifyEnabled = true
@@ -95,6 +126,10 @@ android {
     }
     packaging {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    }
+    testOptions {
+        // Robolectric (the screenshot test) needs the app's resources.
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -160,6 +195,15 @@ dependencies {
     // Gson
     implementation(libs.gson)
 
+    // Cloud sync (optional): Firestore + Google sign-in through Credential Manager
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
+    implementation(libs.kotlinx.coroutines.play.services)
+
     // Accompanist
     implementation(libs.accompanist.permissions)
 
@@ -170,6 +214,17 @@ dependencies {
 
     // Test
     testImplementation(libs.junit)
+    // A real SQLite on the JVM, for testing database migrations without a device.
+    testImplementation(libs.sqlite.jdbc)
+    // Renders Compose screens to PNG on the JVM. Only ScreenshotsTest uses it,
+    // and only when SCREENSHOTS_DIR is set; otherwise that test is skipped.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    // Stands in for real photos in the screenshots.
+    testImplementation(libs.coil.test)
+    testImplementation(composeBom)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     debugImplementation(libs.androidx.compose.ui.tooling)

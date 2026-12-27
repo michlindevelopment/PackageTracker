@@ -35,6 +35,10 @@ import com.michlind.packagetracker.domain.model.TrackedPackage
  *  - the single photo otherwise, with a small "×N" badge if the order has
  *    several items but only one image is available,
  *  - the package icon when there is no photo at all.
+ *
+ * With [assistantMarkSize] set, a package the assistant added also gets the
+ * [AssistantMark] in the bottom-right corner (lists pass it, the detail
+ * header does not). The mosaic's "+N" tile then moves to the bottom-left.
  */
 @Composable
 fun PackagePhoto(
@@ -42,14 +46,17 @@ fun PackagePhoto(
     placeholderTint: Color,
     placeholderSize: Dp,
     modifier: Modifier = Modifier,
-    contentDescription: String? = null
+    contentDescription: String? = null,
+    assistantMarkSize: Dp? = null
 ) {
+    val markSize = assistantMarkSize?.takeIf { pkg.isFromAssistant }
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val itemUris = pkg.itemPhotoUris
         when {
             pkg.isMultiItem && itemUris.size > 1 -> PhotoMosaic(
                 uris = itemUris,
-                totalItems = pkg.itemCount
+                totalItems = pkg.itemCount,
+                overflowAtBottomStart = markSize != null
             )
 
             pkg.photoUri != null -> {
@@ -86,6 +93,14 @@ fun PackagePhoto(
                 modifier = Modifier.size(placeholderSize)
             )
         }
+        if (markSize != null) {
+            AssistantMark(
+                size = markSize,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(assistantMarkInset(markSize))
+            )
+        }
     }
 }
 
@@ -94,10 +109,16 @@ private val TileGap = 1.5.dp
 /**
  * Two to four photos tiled into one square (fills the box the caller sized).
  * When there are more items than tiles, the last tile reads "+N". Fewer than
- * two photos is just that photo.
+ * two photos is just that photo. [overflowAtBottomStart] puts that "+N" tile
+ * bottom-left instead of bottom-right, for when a badge sits in that corner.
  */
 @Composable
-fun PhotoMosaic(uris: List<String>, totalItems: Int, modifier: Modifier = Modifier) {
+fun PhotoMosaic(
+    uris: List<String>,
+    totalItems: Int,
+    modifier: Modifier = Modifier,
+    overflowAtBottomStart: Boolean = false
+) {
     if (uris.size < 2) {
         AsyncImage(
             model = uris.firstOrNull(),
@@ -135,6 +156,9 @@ fun PhotoMosaic(uris: List<String>, totalItems: Int, modifier: Modifier = Modifi
             }
 
             else -> {
+                // The "+N" tile swaps places with the third photo when the
+                // bottom-right corner is taken.
+                val overflowLeft = overflowAtBottomStart && hiddenBehindLast > 0
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -142,7 +166,8 @@ fun PhotoMosaic(uris: List<String>, totalItems: Int, modifier: Modifier = Modifi
                     verticalArrangement = Arrangement.spacedBy(TileGap)
                 ) {
                     ColumnTile(shown[0])
-                    ColumnTile(shown[2])
+                    if (overflowLeft) ColumnTile(shown[3], hiddenCount = hiddenBehindLast)
+                    else ColumnTile(shown[2])
                 }
                 Column(
                     modifier = Modifier
@@ -151,7 +176,8 @@ fun PhotoMosaic(uris: List<String>, totalItems: Int, modifier: Modifier = Modifi
                     verticalArrangement = Arrangement.spacedBy(TileGap)
                 ) {
                     ColumnTile(shown[1])
-                    ColumnTile(shown[3], hiddenCount = hiddenBehindLast)
+                    if (overflowLeft) ColumnTile(shown[2])
+                    else ColumnTile(shown[3], hiddenCount = hiddenBehindLast)
                 }
             }
         }

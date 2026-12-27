@@ -3,6 +3,7 @@ package com.michlind.packagetracker.ui.alilogin
 import android.annotation.SuppressLint
 import android.os.Message
 import android.util.Log
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -144,6 +145,14 @@ fun AliLoginScreen(
                 onRelease = { it.stopLoading(); it.destroy() },
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        // Without an explicit size a WebView counts as
+                        // "wrap content" and tells the page its height is
+                        // zero. AliExpress's phone login page is sized as
+                        // 100% of that height and came out blank.
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance()
                             .setAcceptThirdPartyCookies(this, true)

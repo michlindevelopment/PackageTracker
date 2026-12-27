@@ -46,6 +46,11 @@
 -keep class com.michlind.packagetracker.data.api.** { *; }
 -keep class com.michlind.packagetracker.domain.model.** { *; }
 
+# Credential Manager (Google sign-in for Cloud sync): the Play services
+# provider is looked up by class name at runtime.
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }
+
 # Room
 -keep class * extends androidx.room.RoomDatabase
 -keep @androidx.room.Entity class *

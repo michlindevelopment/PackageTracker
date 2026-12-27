@@ -26,6 +26,7 @@ import com.michlind.packagetracker.data.preferences.ThemePreferenceRepository
 import com.michlind.packagetracker.domain.model.ThemePreference
 import com.michlind.packagetracker.ui.navigation.AppNavigation
 import com.michlind.packagetracker.ui.theme.PackageTrackerTheme
+import com.michlind.packagetracker.util.NotificationUtils
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -61,6 +62,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val startPackageId = intent?.getLongExtra("package_id", -1L)?.takeIf { it != -1L }
+        // Set by the notification about what the user's assistant did.
+        val openAssistant = intent?.getBooleanExtra(NotificationUtils.EXTRA_OPEN_ASSISTANT, false) == true
         val sharedImageUri = extractSharedImageUri(intent)
 
         setContent {
@@ -108,6 +111,7 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     AppNavigation(
                         startPackageId = startPackageId,
+                        openAssistant = openAssistant,
                         sharedImageUri = sharedImageUri
                     )
                 }

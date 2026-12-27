@@ -53,5 +53,16 @@ data class PackageEntity(
     val priceAmount: Double? = null,
     val priceCurrency: String? = null,
     val storeName: String? = null,
-    val aliUrl: String? = null
+    val aliUrl: String? = null,
+    // JSON list of TrackingEvent the user's assistant reported. Separate from
+    // eventsJson, which every Cainiao refresh replaces.
+    val assistantEventsJson: String? = null,
+    // The shop's order number of a package the assistant added.
+    val orderNumber: String? = null,
+    // What the carrier itself last said (a PackageStatus name), kept because
+    // `status` may show something newer that the assistant reported.
+    val carrierStatus: String? = null,
+    // The photo an assistant request put there. While photoUri equals it,
+    // the photo is the assistant's and a newer one may replace it.
+    val assistantPhotoUri: String? = null
 )

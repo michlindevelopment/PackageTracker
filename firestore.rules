@@ -1,0 +1,291 @@
+rules_version = '2';
+
+// Cloud sync. Layout and the reasons behind these rules: docs/cloud-sync.md.
+// Everything not matched below is denied.
+//
+// Two kinds of callers:
+//   - The owner: the phone, signed in with Google. Owns everything it wrote.
+//   - The owner's assistant: it never signs in. It holds one random key,
+//     which is the id of a document in assistant_links. Whoever knows that id
+//     can read that one document and leave requests under it. Nothing else.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // Only a Google sign-in counts. An account made with email and password,
+    // or an anonymous one, can do nothing at all, not even under its own id.
+    function signedInWithGoogle() {
+      return signedIn()
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    function isOwner(uid) {
+      return signedInWithGoogle() && request.auth.uid == uid;
+    }
+
+    function linkPath(key) {
+      return /databases/$(database)/documents/assistant_links/$(key);
+    }
+
+    function linkExists(key) {
+      return exists(linkPath(key));
+    }
+
+    // The Google user named in the "owner" field of an existing link.
+    function isLinkOwner(key) {
+      return signedInWithGoogle()
+        && linkExists(key)
+        && get(linkPath(key)).data.owner == request.auth.uid;
+    }
+
+    // ---- The link document ----
+
+    // The key: 43 characters of letters, digits, "-" and "_" (32 random
+    // bytes in URL-safe base64). Too long to guess.
+    function isValidKey(key) {
+      return key.matches('^[A-Za-z0-9_-]{43}$');
+    }
+
+    // The four switches of a link. All four are always there, each true or
+    // false, and nothing else:
+    //   can_set_local_tracking  the key may ask for set_local_tracking
+    //   can_add_package         the key may ask for add_package
+    //   can_update_tracking     the key may ask for update_tracking
+    //   ask_before_adding       read by the phone only; not used here
+    function hasValidAbilities(abilities) {
+      return abilities is map
+        && abilities.keys().hasOnly(['can_set_local_tracking', 'can_add_package', 'can_update_tracking', 'ask_before_adding'])
+        && abilities.keys().hasAll(['can_set_local_tracking', 'can_add_package', 'can_update_tracking', 'ask_before_adding'])
+        && abilities.can_set_local_tracking is bool
+        && abilities.can_add_package is bool
+        && abilities.can_update_tracking is bool
+        && abilities.ask_before_adding is bool;
+    }
+
+    // A link holds its owner's id, the four switches, when it was made and,
+    // once the phone has uploaded one, the package summary. Nothing else.
+    function isValidLink(data) {
+      return data.keys().hasOnly(['owner', 'abilities', 'created_at', 'snapshot'])
+        && data.keys().hasAll(['owner', 'abilities', 'created_at'])
+        && data.owner is string
+        && hasValidAbilities(data.abilities)
+        && data.created_at is timestamp
+        && (!('snapshot' in data) || data.snapshot is map);
+    }
+
+    // True when the link exists and the given switch is on.
+    function linkAllows(key, ability) {
+      return linkExists(key)
+        && get(linkPath(key)).data.abilities[ability] == true;
+    }
+
+    // ---- Field checks shared by the command types ----
+
+    // A string between min and max characters long.
+    function isText(value, min, max) {
+      return value is string && value.size() >= min && value.size() <= max;
+    }
+
+    // A tracking number: 6 to 40 letters, digits and dashes.
+    function isTrackingNumber(value) {
+      return isText(value, 6, 40) && value.matches('^[A-Za-z0-9-]+$');
+    }
+
+    // Absent, or a string between min and max characters long.
+    function optionalText(data, key, min, max) {
+      return !(key in data) || isText(data[key], min, max);
+    }
+
+    // Absent, or a tracking number.
+    function optionalTrackingNumber(data, key) {
+      return !(key in data) || isTrackingNumber(data[key]);
+    }
+
+    // Absent, or a timestamp.
+    function optionalTimestamp(data, key) {
+      return !(key in data) || data[key] is timestamp;
+    }
+
+    // Absent, or one of the statuses an assistant may report for a package.
+    function optionalPackageStatus(data) {
+      return !('package_status' in data)
+        || data.package_status in [
+          'ORDER_PLACED', 'SHIPPED', 'IN_TRANSIT', 'CUSTOMS', 'ARRIVING',
+          'OUT_FOR_DELIVERY', 'AWAITING_PICKUP', 'DELIVERED', 'EXCEPTION'
+        ];
+    }
+
+    // Absent, or the web address of a picture of the package: 12 to 1000
+    // characters, starting with "https://". The phone downloads the picture
+    // itself and checks the address much more strictly. Here we only keep
+    // out what is obviously not a web address.
+    function optionalImageUrl(data) {
+      return !('image_url' in data)
+        || (isText(data.image_url, 12, 1000) && data.image_url.matches('^https://.*'));
+    }
+
+    // The tracking details add_package and update_tracking have in common.
+    function hasValidTrackingDetails(data) {
+      return optionalTrackingNumber(data, 'tracking')
+        && optionalTrackingNumber(data, 'local_tracking')
+        && optionalText(data, 'courier', 1, 60)
+        && optionalPackageStatus(data)
+        && optionalText(data, 'event_text', 1, 200)
+        && optionalTimestamp(data, 'event_at')
+        && optionalTimestamp(data, 'eta');
+    }
+
+    // ---- Change requests (commands) ----
+
+    // What every new command needs, whatever its type. It is always
+    // "pending": every other status and the result fields are the owner's to
+    // write. The assistant picks the id of the request itself and repeats it
+    // in request_id, so the same request sent twice lands on the same
+    // document and is refused the second time. An id made up by the server
+    // never matches, so it never passes.
+    function hasValidCommandEnvelope(data, commandId) {
+      return data.keys().hasAll(['type', 'request_id', 'status'])
+        && data.request_id is string
+        && data.request_id == commandId
+        && data.request_id.matches('^[A-Za-z0-9-]{8,64}$')
+        && data.status == 'pending'
+        && optionalText(data, 'note', 0, 500)
+        && optionalTimestamp(data, 'created_at');
+    }
+
+    // set_local_tracking: put a local tracking number on a package the phone
+    // already has.
+    function isValidSetLocalTracking(data) {
+      return data.keys().hasOnly(['type', 'request_id', 'package_id', 'value', 'note', 'created_at', 'status'])
+        && data.keys().hasAll(['package_id', 'value'])
+        && isText(data.package_id, 1, 18)
+        && isTrackingNumber(data.value);
+    }
+
+    // add_package: a package the assistant found somewhere else (an email,
+    // for example). It has no package id yet, so package_id is not allowed.
+    function isValidAddPackage(data) {
+      return data.keys().hasOnly([
+          'type', 'request_id', 'name', 'source_key', 'tracking',
+          'local_tracking', 'order_id', 'store', 'courier', 'package_status',
+          'event_text', 'event_at', 'eta', 'image_url', 'note', 'created_at',
+          'status'
+        ])
+        && data.keys().hasAll(['name', 'source_key'])
+        && isText(data.name, 1, 120)
+        && isText(data.source_key, 3, 120)
+        && optionalText(data, 'order_id', 1, 60)
+        && optionalText(data, 'store', 1, 60)
+        && optionalImageUrl(data)
+        && hasValidTrackingDetails(data);
+    }
+
+    // update_tracking: newer tracking details for a package the phone already
+    // has. It must change something (a new picture alone counts), and an
+    // event text needs its time.
+    function isValidUpdateTracking(data) {
+      return data.keys().hasOnly([
+          'type', 'request_id', 'package_id', 'tracking', 'local_tracking',
+          'courier', 'package_status', 'event_text', 'event_at', 'eta',
+          'image_url', 'note', 'created_at', 'status'
+        ])
+        && data.keys().hasAll(['package_id'])
+        && isText(data.package_id, 1, 18)
+        && data.keys().hasAny(['tracking', 'local_tracking', 'courier', 'package_status', 'event_text', 'eta', 'image_url'])
+        && (!('event_text' in data) || 'event_at' in data)
+        && optionalImageUrl(data)
+        && hasValidTrackingDetails(data);
+    }
+
+    // Each type is allowed only while its switch is on in the link, and only
+    // with the fields of that type. Any other type is refused. "created_by"
+    // is gone: there is no signed-in sender to name.
+    function canCreateCommand(key, commandId) {
+      let data = request.resource.data;
+      return hasValidCommandEnvelope(data, commandId)
+        && (
+          (data.type == 'set_local_tracking' && linkAllows(key, 'can_set_local_tracking') && isValidSetLocalTracking(data))
+          || (data.type == 'add_package' && linkAllows(key, 'can_add_package') && isValidAddPackage(data))
+          || (data.type == 'update_tracking' && linkAllows(key, 'can_update_tracking') && isValidUpdateTracking(data))
+        );
+    }
+
+    // ---- The assistant's side: one document per key ----
+
+    match /assistant_links/{key} {
+
+      // Knowing the id is the proof, so no sign-in is asked for. A wrong id
+      // finds nothing.
+      allow get: if true;
+
+      // Nobody can list the keys, not even an owner.
+      allow list: if false;
+
+      // Only a Google user can make a link, only for themselves, and only
+      // under a well-formed key.
+      allow create: if signedInWithGoogle()
+        && isValidKey(key)
+        && request.resource.data.owner == request.auth.uid
+        && isValidLink(request.resource.data);
+
+      // Only the owner already written in the link can change it (switches,
+      // snapshot). The owner and the creation time stay as they are, so a
+      // link can never be handed over or taken over.
+      allow update: if signedInWithGoogle()
+        && resource.data.owner == request.auth.uid
+        && request.resource.data.owner == resource.data.owner
+        && request.resource.data.created_at == resource.data.created_at
+        && isValidLink(request.resource.data);
+
+      // Deleting the link is how a key is switched off: from that moment the
+      // key reads nothing and can leave nothing.
+      allow delete: if signedInWithGoogle()
+        && resource.data.owner == request.auth.uid;
+
+      // Requests left under a key. There is on purpose no rule for a
+      // "commands" collection group, so commands can only be reached through
+      // the key they sit under.
+      match /commands/{commandId} {
+
+        // Anyone holding the key, while the link exists and the switch for
+        // that type is on. A second create under the same id is not a create
+        // any more, so it cannot replace the first.
+        allow create: if canCreateCommand(key, commandId);
+
+        // Anyone holding the key, but only while the link exists. Once the
+        // owner deletes the link, what is left under it cannot be reached.
+        allow get, list: if linkExists(key);
+
+        // Only the owner of the link. The key alone can never change or
+        // delete a request, not even one it left itself.
+        allow update, delete: if isLinkOwner(key);
+      }
+    }
+
+    // ---- The owner's side ----
+
+    match /users/{uid} {
+
+      // The package summary the phone uploads.
+      match /snapshot/{document} {
+        allow read, write: if isOwner(uid);
+      }
+
+      // Where the phone keeps the assistant's key, so the owner's other
+      // phone finds it. Lists of user ids left in it from the old model give
+      // nothing any more. Only the owner can read or write it.
+      match /access/sharing {
+        allow read, write: if isOwner(uid);
+      }
+
+      // Left from the time requests were stored here. The owner can read
+      // them and clean them up; nobody can add or change one.
+      match /commands/{commandId} {
+        allow read, delete: if isOwner(uid);
+      }
+    }
+  }
+}

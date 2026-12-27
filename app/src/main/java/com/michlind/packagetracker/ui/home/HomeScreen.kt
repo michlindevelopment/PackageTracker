@@ -1,5 +1,8 @@
 package com.michlind.packagetracker.ui.home
 
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material.icons.filled.ExpandMore
 import android.app.Activity
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -48,6 +51,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
@@ -116,12 +120,14 @@ import com.michlind.packagetracker.R
 import com.michlind.packagetracker.domain.model.SortMode
 import com.michlind.packagetracker.domain.model.TrackedPackage
 import com.michlind.packagetracker.ui.aliimport.BgAliImportWebView
+import com.michlind.packagetracker.ui.components.AssistantMark
+import com.michlind.packagetracker.ui.components.assistantMarkInset
 import com.michlind.packagetracker.ui.components.EmptyState
 import com.michlind.packagetracker.ui.components.PackageCard
 import com.michlind.packagetracker.ui.components.PackagePhoto
 import com.michlind.packagetracker.util.AliSession
 import com.michlind.packagetracker.ui.components.StatusBadge
-import com.michlind.packagetracker.ui.components.colorAndIcon
+import com.michlind.packagetracker.ui.components.statusLook
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -133,17 +139,21 @@ fun HomeScreen(
     onSettingsClick: () -> Unit,
     onSearchClick: () -> Unit = {},
     onStatisticsClick: () -> Unit = {},
+    onAssistantClick: () -> Unit = {},
     onSignInToAliExpress: () -> Unit,
     onVerifyCaptcha: (trackingNumber: String) -> Unit,
     refreshAndShowInTransit: Boolean = false,
     onRefreshConsumed: () -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel()
 ) {
+    val assistantConnected by viewModel.assistantConnected.collectAsStateWithLifecycle()
     val activeGroups by viewModel.activeGroups.collectAsStateWithLifecycle()
     val receivedGroups by viewModel.receivedGroups.collectAsStateWithLifecycle()
     val notYetSent by viewModel.notYetSentPackages.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val refreshingTns by viewModel.refreshingTrackingNumbers.collectAsStateWithLifecycle()
+    val syncingUntracked by viewModel.syncingUntracked.collectAsStateWithLifecycle()
+    val combinedCards by viewModel.combinedCards.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val captchaTrackingNumber by viewModel.captchaTrackingNumber.collectAsStateWithLifecycle()
     val updateAvailable by viewModel.updateAvailable.collectAsStateWithLifecycle()
@@ -320,7 +330,12 @@ fun HomeScreen(
         WhatsNewDialog(
             version = viewModel.changelogVersion,
             items = viewModel.changelogItems,
-            onDismiss = { viewModel.dismissChangelog() }
+            onDismiss = { viewModel.dismissChangelog() },
+            // The version was marked as seen when the screen came up.
+            onHighlightAction = {
+                viewModel.dismissChangelog()
+                onAssistantClick()
+            }
         )
     }
 
@@ -594,8 +609,11 @@ fun HomeScreen(
                 onSortSelected = { viewModel.setSortMode(it) },
                 onSearch = onSearchClick,
                 onStatistics = onStatisticsClick,
+                // Hidden in a build without Firebase settings: nothing to open.
+                onAssistant = onAssistantClick.takeIf { viewModel.assistantAvailable },
                 onSettings = onSettingsClick,
-                onClose = { scope.launch { drawerState.close() } }
+                onClose = { scope.launch { drawerState.close() } },
+                assistantConnected = assistantConnected
             )
         }
     ) {
@@ -723,7 +741,10 @@ fun HomeScreen(
                         onOrderClick = onOrderClick,
                         onGroupLongPress = { actionMenuGroup = it },
                         onPackageLongPress = { actionMenuPkg = it },
-                        refreshingTrackingNumbers = refreshingTns
+                        refreshingTrackingNumbers = refreshingTns,
+                        syncingUntracked = syncingUntracked,
+                        combinedCards = combinedCards,
+                        onToggleCombined = viewModel::toggleCombinedCard
                     )
                     1 -> GroupList(
                         groups = receivedGroups,
@@ -733,7 +754,9 @@ fun HomeScreen(
                         onPackageClick = onPackageClick,
                         onOrderClick = onOrderClick,
                         onLongPress = { actionMenuGroup = it },
-                        refreshingTrackingNumbers = refreshingTns
+                        refreshingTrackingNumbers = refreshingTns,
+                        combinedCards = combinedCards,
+                        onToggleCombined = viewModel::toggleCombinedCard
                     )
                 }
             }
@@ -752,7 +775,9 @@ private fun GroupList(
     onPackageClick: (Long) -> Unit,
     onOrderClick: (Long) -> Unit,
     onLongPress: (PackageGroup) -> Unit,
-    refreshingTrackingNumbers: Set<String>
+    refreshingTrackingNumbers: Set<String>,
+    combinedCards: CombinedCards,
+    onToggleCombined: (String) -> Unit
 ) {
     if (groups.isEmpty()) {
         EmptyState(iconRes = emptyIcon, title = emptyTitle, subtitle = emptySubtitle)
@@ -767,6 +792,8 @@ private fun GroupList(
                     onPackageClick = onPackageClick,
                     onOrderClick = onOrderClick,
                     onLongClick = { onLongPress(group) },
+                    expanded = combinedCards.isOpen(group.trackingNumber),
+                    onToggleExpanded = { onToggleCombined(group.trackingNumber) },
                     isRefreshing = group.trackingNumber in refreshingTrackingNumbers,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -797,7 +824,10 @@ private fun ActiveList(
     onOrderClick: (Long) -> Unit,
     onGroupLongPress: (PackageGroup) -> Unit,
     onPackageLongPress: (TrackedPackage) -> Unit,
-    refreshingTrackingNumbers: Set<String>
+    refreshingTrackingNumbers: Set<String>,
+    syncingUntracked: Boolean,
+    combinedCards: CombinedCards,
+    onToggleCombined: (String) -> Unit
 ) {
     if (groups.isEmpty() && notYetSent.isEmpty()) {
         EmptyState(
@@ -831,7 +861,11 @@ private fun ActiveList(
                     onPackageClick = onPackageClick,
                     onOrderClick = onOrderClick,
                     onLongClick = { onGroupLongPress(group) },
-                    isRefreshing = group.trackingNumber in refreshingTrackingNumbers,
+                    expanded = combinedCards.isOpen(group.trackingNumber),
+                    onToggleExpanded = { onToggleCombined(group.trackingNumber) },
+                    isRefreshing = RefreshIndicator.shows(
+                        group.trackingNumber, group.packages, refreshingTrackingNumbers, syncingUntracked
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -843,6 +877,9 @@ private fun ActiveList(
     }
 }
 
+/** The part of a combined card that opens and closes; named for tests. */
+const val COMBINED_ITEMS_TAG = "combined-items"
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PackageGroupCard(
@@ -853,7 +890,10 @@ fun PackageGroupCard(
     onOrderClick: (Long) -> Unit = onPackageClick,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
-    isRefreshing: Boolean = false
+    isRefreshing: Boolean = false,
+    // Whether the items show. Without [onToggleExpanded] there is no chevron.
+    expanded: Boolean = true,
+    onToggleExpanded: (() -> Unit)? = null
 ) {
     if (!group.isMultiple) {
         PackageCard(
@@ -869,7 +909,9 @@ fun PackageGroupCard(
     // Flat multi-item card: header matches single PackageCard, then a list of
     // sub-items below with just image + title (status is same across the group).
     val first = group.packages.first()
-    val (statusColor, _) = group.status.colorAndIcon()
+    // The package the group's status comes from decides the wording.
+    val statusLook = (group.packages.firstOrNull { it.status == group.status } ?: first).statusLook()
+    val statusColor = statusLook.color
     val gradient = Brush.linearGradient(
         colors = listOf(
             statusColor.copy(alpha = 0.18f),
@@ -937,6 +979,14 @@ fun PackageGroupCard(
                             )
                         )
                     }
+                    // Any package in the group that the assistant added marks the group.
+                    if (group.packages.any { it.isFromAssistant }) {
+                        AssistantMark(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(assistantMarkInset(22.dp))
+                        )
+                    }
                 }
                 Spacer(Modifier.width(17.dp))
                 // Column min-matches the photo's height so a short title still pins
@@ -954,7 +1004,9 @@ fun PackageGroupCard(
                         ),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = if (onToggleExpanded != null) 22.dp else 0.dp),
                         lineHeight = 20.sp
                     )
                     first.lastEvent?.let { event ->
@@ -989,19 +1041,52 @@ fun PackageGroupCard(
                                 fontWeight = FontWeight.Medium
                             )
                         } ?: Spacer(Modifier.width(0.dp))
-                        StatusBadge(status = group.status, isRefreshing = isRefreshing)
+                        StatusBadge(status = group.status, isRefreshing = isRefreshing, look = statusLook)
                     }
                 }
             }
 
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f),
-                modifier = Modifier.padding(horizontal = 19.dp)
-            )
-
             // Sub-items — image + title only, no status
-            group.packages.forEach { pkg ->
-                SubPackageRow(pkg = pkg, onClick = { onOrderClick(pkg.id) })
+            // The rows drop straight down from under the header at full width
+            // and fold back up. Said out loud: the plain AnimatedVisibility
+            // grows from the top-left corner.
+            androidx.compose.animation.AnimatedVisibility(
+                visible = expanded,
+                modifier = Modifier.testTag(COMBINED_ITEMS_TAG),
+                enter = androidx.compose.animation.expandVertically(expandFrom = Alignment.Top) +
+                    androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.shrinkVertically(shrinkTowards = Alignment.Top) +
+                    androidx.compose.animation.fadeOut()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f),
+                        modifier = Modifier.padding(horizontal = 19.dp)
+                    )
+                    group.packages.forEach { pkg ->
+                        SubPackageRow(pkg = pkg, onClick = { onOrderClick(pkg.id) })
+                    }
+                }
+            }
+        }
+        if (onToggleExpanded != null) {
+            val turn by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (expanded) 180f else 0f,
+                label = "chevron"
+            )
+            // A full-size touch target in the corner; the arrow itself is small.
+            androidx.compose.material3.IconButton(
+                onClick = onToggleExpanded,
+                modifier = Modifier.align(Alignment.TopEnd).size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Hide items" else "Show items",
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .size(22.dp)
+                        .graphicsLayer { rotationZ = turn }
+                )
             }
         }
     }
@@ -1026,7 +1111,8 @@ private fun SubPackageRow(pkg: TrackedPackage, onClick: () -> Unit) {
             PackagePhoto(
                 pkg = pkg,
                 placeholderTint = MaterialTheme.colorScheme.onSurfaceVariant,
-                placeholderSize = 26.dp
+                placeholderSize = 26.dp,
+                assistantMarkSize = 18.dp
             )
         }
         Spacer(Modifier.width(14.dp))
@@ -1089,75 +1175,31 @@ private val SORT_OPTIONS = listOf(
 private fun sortLabel(mode: SortMode): String =
     SORT_OPTIONS.firstOrNull { it.mode == mode }?.label ?: SORT_OPTIONS.first().label
 
-// Left navigation drawer opened by the top-bar hamburger. Holds the actions
-// moved out of the app bar: Search, a single "Sort by" entry showing the active
-// mode (tapping it opens the sort picker sheet), and Settings. Refresh stays in
-// the top bar.
+// Left navigation drawer opened by the top-bar hamburger: the menu itself is
+// [AppDrawerSheet]; this adds the sort picker that "Sort by" opens. Refresh
+// stays in the top bar.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AppDrawerContent(
+internal fun AppDrawerContent(
     currentSort: SortMode,
     onSortSelected: (SortMode) -> Unit,
     onSearch: () -> Unit,
     onStatistics: () -> Unit,
+    onAssistant: (() -> Unit)?,
     onSettings: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    assistantConnected: Boolean = false
 ) {
     var showSortPicker by remember { mutableStateOf(false) }
-    ModalDrawerSheet {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-        ) {
-            Spacer(Modifier.height(24.dp))
-            Text(
-                text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
-            )
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-            NavigationDrawerItem(
-                label = { Text("Search") },
-                icon = { Icon(Icons.Default.Search, contentDescription = null) },
-                selected = false,
-                onClick = { onClose(); onSearch() },
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
-            NavigationDrawerItem(
-                label = { Text("Sort by") },
-                icon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null) },
-                badge = {
-                    Text(
-                        text = sortLabel(currentSort),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 140.dp)
-                    )
-                },
-                selected = false,
-                onClick = { showSortPicker = true },
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
-            NavigationDrawerItem(
-                label = { Text("Statistics") },
-                icon = { Icon(Icons.Default.BarChart, contentDescription = null) },
-                selected = false,
-                onClick = { onClose(); onStatistics() },
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-            NavigationDrawerItem(
-                label = { Text("Settings") },
-                icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                selected = false,
-                onClick = { onClose(); onSettings() },
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
-        }
-    }
+    AppDrawerSheet(
+        sortLabel = sortLabel(currentSort),
+        assistantConnected = assistantConnected.takeIf { onAssistant != null },
+        onSearch = { onClose(); onSearch() },
+        onSort = { showSortPicker = true },
+        onStatistics = { onClose(); onStatistics() },
+        onAssistant = { onClose(); onAssistant?.invoke() },
+        onSettings = { onClose(); onSettings() }
+    )
 
     // Single-choice picker for the four sort modes. A bottom sheet (rather than a
     // dialog) keeps every option on one uncramped, thumb-reachable line even at
@@ -1285,15 +1327,30 @@ private fun ChangeBadge(kind: com.michlind.packagetracker.ui.changelog.Changelog
 }
 
 @Composable
-private fun WhatsNewDialog(
+internal fun WhatsNewDialog(
     version: String,
     items: List<com.michlind.packagetracker.ui.changelog.Changelog.Item>,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    // The button on the highlighted card; without it the card has no button.
+    onHighlightAction: (() -> Unit)? = null
 ) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        WhatsNewContent(version, items, onDismiss, onHighlightAction)
+    }
+}
+
+/** The What's New screen itself, without the dialog around it. */
+@Composable
+internal fun WhatsNewContent(
+    version: String,
+    items: List<com.michlind.packagetracker.ui.changelog.Changelog.Item>,
+    onDismiss: () -> Unit,
+    onHighlightAction: (() -> Unit)? = null
+) {
+    run {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.surface
@@ -1319,7 +1376,11 @@ private fun WhatsNewDialog(
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                 ) {
-                    items.forEach { item ->
+                    items.filter { it.highlight != null }.forEach { item ->
+                        WhatsNewHighlight(item, onHighlightAction)
+                        Spacer(Modifier.height(24.dp))
+                    }
+                    items.filter { it.highlight == null }.forEach { item ->
                         Row(
                             modifier = Modifier.padding(bottom = 20.dp),
                             verticalAlignment = Alignment.Top
@@ -1347,6 +1408,66 @@ private fun WhatsNewDialog(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+            }
+        }
+    }
+}
+
+/** The big thing of a release: a card with a picture, a title and one line. */
+@Composable
+private fun WhatsNewHighlight(
+    item: com.michlind.packagetracker.ui.changelog.Changelog.Item,
+    onAction: (() -> Unit)?
+) {
+    val highlight = item.highlight ?: return
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(modifier = Modifier.size(132.dp)) {
+                com.michlind.packagetracker.ui.assistantsetup.AssistantIllustration(
+                    art = com.michlind.packagetracker.ui.assistantsetup.AssistantArt.WELCOME,
+                    modifier = Modifier.fillMaxSize()
+                )
+                AssistantMark(
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                    size = 36.dp
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ChangeBadge(item.kind)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = highlight.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = item.text,
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = highlight.note,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            if (onAction != null) {
+                Spacer(Modifier.height(14.dp))
+                androidx.compose.material3.OutlinedButton(
+                    onClick = onAction,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text(highlight.action) }
             }
         }
     }

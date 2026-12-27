@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -135,16 +136,18 @@ import kotlinx.coroutines.launch
 import com.michlind.packagetracker.BuildConfig
 import com.michlind.packagetracker.R
 import com.michlind.packagetracker.data.repository.SmsPluginState
+import com.michlind.packagetracker.domain.cloudsync.AssistantStages
 import com.michlind.packagetracker.domain.model.DestCarrierInfo
 import com.michlind.packagetracker.domain.model.PackageStatus
 import com.michlind.packagetracker.domain.model.TrackedPackage
 import com.michlind.packagetracker.domain.model.TrackingSms
+import com.michlind.packagetracker.ui.components.AssistantRobotIcon
 import com.michlind.packagetracker.ui.components.PackagePhoto
 import com.michlind.packagetracker.ui.components.PhotoMosaic
 import com.michlind.packagetracker.util.Money
 import com.michlind.packagetracker.ui.components.SkeletonDetailHeader
 import com.michlind.packagetracker.ui.components.TimelineItem
-import com.michlind.packagetracker.ui.components.colorAndIcon
+import com.michlind.packagetracker.ui.components.statusLook
 import com.michlind.packagetracker.util.DateUtils
 
 /** Package name of the companion SMS helper — see SmsRepository for the pairing. */
@@ -510,17 +513,24 @@ private fun DetailContent(
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
-                val (color, icon) = pkg.status.colorAndIcon()
+                val look = pkg.statusLook()
+                val color = look.color
+                val icon = look.icon
+                val simpleStages = AssistantStages.applies(pkg)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = pkg.status.displayName,
+                        text = look.label,
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = color
                     )
                 }
-                if (pkg.statusDescription.isNotBlank()) {
+                // With the simple stages, the stored description is only the
+                // carrier wording of the same status ("In Transit"): skip it.
+                if (pkg.statusDescription.isNotBlank() &&
+                    !(simpleStages && pkg.statusDescription == pkg.status.displayName)
+                ) {
                     Text(
                         text = pkg.statusDescription,
                         style = MaterialTheme.typography.bodySmall,
@@ -565,6 +575,24 @@ private fun DetailContent(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(top = 8.dp)
                     )
+                }
+                if (pkg.isFromAssistant) {
+                    // Same robot as the badge on the list cards.
+                    Row(
+                        modifier = Modifier.padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AssistantRobotIcon(
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.assistant_added_mark),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        )
+                    }
                 }
                 if (partOfCount > 1) {
                     Text(
@@ -640,6 +668,7 @@ private fun DetailContent(
 
                 ProgressStepper(
                     currentStatus = pkg.status,
+                    assistantSteps = if (AssistantStages.applies(pkg)) AssistantStages.steps(pkg) else null,
                     onSecretTap = onShowRawResponse,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                 )
@@ -737,7 +766,7 @@ private fun DetailContent(
                 contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp)
             ) {
                 when (page) {
-                    trackingIndex -> trackingHistoryItems(events = pkg.events)
+                    trackingIndex -> trackingHistoryItems(events = pkg.timeline)
                     itemsIndex -> itemsTabItems(
                         orders = orders,
                         onPhotoClick = { fullImageUri = it },
@@ -1121,7 +1150,10 @@ private fun FullScreenImageViewer(
 private fun ProgressStepper(
     currentStatus: PackageStatus,
     onSecretTap: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // The simple steps of a package the user's assistant added; null for the
+    // carrier steps of every other package.
+    assistantSteps: List<AssistantStages.Step>? = null
 ) {
     // Hidden debug shortcut: five taps on this card within ~1.5 s opens the
     // raw-response screen. Reset count whenever the gap between taps is too
@@ -1132,6 +1164,23 @@ private fun ProgressStepper(
         || currentStatus == PackageStatus.UNKNOWN
         || currentStatus == PackageStatus.NOT_YET_SENT
     val currentStep = if (isException) 0 else currentStatus.stepIndex.coerceAtLeast(0)
+    val dots: List<StepDot> = assistantSteps?.map { step ->
+        StepDot(
+            label = step.label,
+            isActive = step.state == AssistantStages.StepState.REPORTED ||
+                step.state == AssistantStages.StepState.CURRENT,
+            isCurrent = step.state == AssistantStages.StepState.CURRENT,
+            isChecked = step.state == AssistantStages.StepState.REPORTED,
+            isSkipped = step.state == AssistantStages.StepState.SKIPPED
+        )
+    } ?: STAGE_LABELS.mapIndexed { index, label ->
+        StepDot(
+            label = label,
+            isActive = index <= currentStep && !isException,
+            isCurrent = index == currentStep && !isException,
+            isChecked = index < currentStep && !isException
+        )
+    }
 
     // Lock the stepper text sizes to a fixed pixel size so they don't grow when
     // the user enlarges the system font scale (the dot/spacing layout is dp-based
@@ -1171,8 +1220,9 @@ private fun ProgressStepper(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                STAGE_LABELS.forEachIndexed { index, label ->
-                    val isActive = index <= currentStep && !isException
+                dots.forEach { dot ->
+                    val label = dot.label
+                    val isActive = dot.isActive
                     val accentColor = animateColorAsState(
                         targetValue = if (isActive) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.outlineVariant,
@@ -1184,12 +1234,18 @@ private fun ProgressStepper(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(if (index == currentStep && !isException) 20.dp else 14.dp)
+                                .size(if (dot.isCurrent) 20.dp else 14.dp)
                                 .clip(CircleShape)
-                                .background(accentColor),
+                                // A step that was passed without a report is a
+                                // hollow ring: not reached "for sure", no check.
+                                .then(
+                                    if (dot.isSkipped) Modifier.border(
+                                        2.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape
+                                    ) else Modifier.background(accentColor)
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (index < currentStep && !isException) {
+                            if (dot.isChecked) {
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = null,
@@ -1212,8 +1268,10 @@ private fun ProgressStepper(
                 }
             }
             // Progress bar beneath dots
-            val progress = if (isException || currentStep < 0) 0f
-            else (currentStep.toFloat() / (STAGE_LABELS.size - 1))
+            val progress = dots.indexOfFirst { it.isCurrent }
+                .takeIf { it >= 0 }
+                ?.let { it.toFloat() / (dots.size - 1) }
+                ?: 0f
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(
                 progress = { progress },
@@ -1226,6 +1284,15 @@ private fun ProgressStepper(
         }
     }
 }
+
+/** One dot of the progress stepper. */
+private data class StepDot(
+    val label: String,
+    val isActive: Boolean,
+    val isCurrent: Boolean,
+    val isChecked: Boolean,
+    val isSkipped: Boolean = false
+)
 
 private fun LazyListScope.trackingHistoryItems(
     events: List<com.michlind.packagetracker.domain.model.TrackingEvent>

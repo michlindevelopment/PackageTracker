@@ -47,8 +47,34 @@ data class TrackedPackage(
     val storeName: String? = null,
     // Product page on AliExpress, when the import saw exactly one product on
     // the order card. See [aliLink] for what the app actually opens.
-    val aliUrl: String? = null
+    val aliUrl: String? = null,
+    // Updates the user's assistant reported (from a shop or courier email).
+    // Kept apart from [events], which hold only what the carrier lookup
+    // returned and are replaced on every refresh. Newest first.
+    val assistantEvents: List<TrackingEvent> = emptyList(),
+    // The shop's order number of a package the assistant added.
+    val orderNumber: String? = null,
+    // What the carrier itself last said, when `status` shows something newer
+    // that the user's assistant reported. Null until the first refresh.
+    val carrierStatus: PackageStatus? = null,
+    // The photo the assistant's request put there, if `photoUri` is still it.
+    // Any other photo is the user's or the shop's and is never replaced.
+    val assistantPhotoUri: String? = null
 ) {
+    /** Added by the user's assistant, not imported or typed in. */
+    val isFromAssistant: Boolean
+        get() = externalOrderId?.startsWith(ASSISTANT_ORDER_PREFIX) == true
+
+    /** The assistant's stable id for this package ("shop:order"), if it added it. */
+    val assistantSourceKey: String?
+        get() = externalOrderId?.takeIf { isFromAssistant }?.removePrefix(ASSISTANT_ORDER_PREFIX)
+
+    /** Carrier events and the assistant's reports as one list, newest first. */
+    val timeline: List<TrackingEvent>
+        get() = if (assistantEvents.isEmpty()) events
+        else (events + assistantEvents).sortedByDescending { it.time }
+
+
     val isMultiItem: Boolean get() = itemCount > 1
 
     // Where "Open in AliExpress" goes: the product page when we know it, else

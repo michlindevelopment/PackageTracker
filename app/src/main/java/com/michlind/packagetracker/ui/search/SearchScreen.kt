@@ -181,7 +181,8 @@ private fun SearchResultRow(
             PackagePhoto(
                 pkg = pkg,
                 placeholderTint = MaterialTheme.colorScheme.onSurfaceVariant,
-                placeholderSize = 28.dp
+                placeholderSize = 28.dp,
+                assistantMarkSize = 18.dp
             )
         }
         Spacer(Modifier.width(16.dp))

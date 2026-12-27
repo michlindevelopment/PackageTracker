@@ -1,6 +1,9 @@
 package com.michlind.packagetracker.workers
 
 import android.content.Context
+import android.util.Log
+import com.michlind.packagetracker.data.cloudsync.CloudSyncManager
+import kotlinx.coroutines.CancellationException
 import androidx.hilt.work.HiltWorker
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -24,10 +27,37 @@ class PackageRefreshWorker @AssistedInject constructor(
     @Assisted params: WorkerParameters,
     private val repository: PackageRepository,
     private val smsRepository: SmsRepository,
-    private val notificationPrefs: NotificationPreferenceRepository
+    private val notificationPrefs: NotificationPreferenceRepository,
+    private val cloudSync: CloudSyncManager
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        // Cloud sync (optional, a no-op unless an assistant is connected) is
+        // part of this refresh: the assistant's requests are applied first,
+        // the snapshot is uploaded after. Runs on every hourly pass, changed
+        // or not: the reader treats a snapshot older than a few hours as
+        // stale. It reports its own failures and must never change the
+        // outcome of the refresh.
+        try {
+            cloudSync.beforeRefresh()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("PackageRefreshWorker", "cloud sync failed", e)
+        }
+        val result = refreshPackages()
+        try {
+            // Wait for it: the process may be stopped once this worker returns.
+            cloudSync.afterRefresh().join()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("PackageRefreshWorker", "cloud sync failed", e)
+        }
+        return result
+    }
+
+    private suspend fun refreshPackages(): Result {
         return try {
             // Skip what the app (or the previous run) looked up recently, so
             // the hourly run doesn't repeat a sync the user just did.
@@ -49,7 +79,7 @@ class PackageRefreshWorker @AssistedInject constructor(
                         context = applicationContext,
                         packageId = pkg.id,
                         packageName = pkg.name.ifBlank { pkg.trackingNumber },
-                        newStatus = updated?.status?.displayName ?: "Updated",
+                        newStatus = updated?.let { com.michlind.packagetracker.domain.cloudsync.AssistantStages.statusLabel(it) } ?: "Updated",
                         photoUri = updated?.photoUri ?: pkg.photoUri
                     )
                 }
@@ -69,7 +99,7 @@ class PackageRefreshWorker @AssistedInject constructor(
                                 context = applicationContext,
                                 packageId = pkg.id,
                                 packageName = pkg.name.ifBlank { pkg.trackingNumber },
-                                newStatus = updated?.status?.displayName ?: "Updated",
+                                newStatus = updated?.let { com.michlind.packagetracker.domain.cloudsync.AssistantStages.statusLabel(it) } ?: "Updated",
                                 photoUri = updated?.photoUri ?: pkg.photoUri
                             )
                         }

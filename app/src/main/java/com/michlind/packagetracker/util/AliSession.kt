@@ -26,6 +26,11 @@ object AliSession {
         "https://m.aliexpress.com"
     )
 
+    // login.aliexpress.com now forwards to this page on the main host. Without
+    // it the sign-in screen took the page for an ordinary one and asked for
+    // the desktop layout.
+    private const val LOGIN_PAGE_PATH = "aliexpress.com/p/ug-login-page/"
+
     // Hosts that are part of signing in (AliExpress itself plus the OAuth
     // providers it hands off to). Seeing one means the user is mid-login.
     private val AUTH_HOST_HINTS = listOf(
@@ -35,7 +40,8 @@ object AliSession {
         "facebook.com/dialog/oauth",
         "facebook.com/v",
         "login.aliexpress.com",
-        "passport.aliexpress.com"
+        "passport.aliexpress.com",
+        LOGIN_PAGE_PATH
     )
 
     /** Raw cookie header the WebView would send to aliexpress.com. */
@@ -49,7 +55,8 @@ object AliSession {
     /** True for AliExpress's own login page (the "session is gone" redirect). */
     fun isLoginUrl(url: String): Boolean =
         url.contains("login.aliexpress", ignoreCase = true) ||
-            url.contains("passport.aliexpress", ignoreCase = true)
+            url.contains("passport.aliexpress", ignoreCase = true) ||
+            url.contains(LOGIN_PAGE_PATH, ignoreCase = true)
 
     /** True for any page that belongs to the sign-in flow, OAuth providers included. */
     fun isAuthFlowUrl(url: String): Boolean =

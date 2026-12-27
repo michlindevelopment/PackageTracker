@@ -1,0 +1,300 @@
+package com.michlind.packagetracker.ui.screenshots
+
+import android.app.Application
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.test.core.app.ActivityScenario
+import org.robolectric.Shadows.shadowOf
+import android.graphics.drawable.ColorDrawable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
+import coil.Coil
+import coil.ImageLoader
+import coil.test.FakeImageLoaderEngine
+import com.michlind.packagetracker.domain.model.PackageStatus
+import com.michlind.packagetracker.ui.components.PackageCard
+import com.michlind.packagetracker.ui.home.PackageGroup
+import com.michlind.packagetracker.ui.home.PackageGroupCard
+import com.michlind.packagetracker.ui.preview.samplePackage
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.unit.Density
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.michlind.packagetracker.domain.cloudsync.AssistantAbility
+import com.michlind.packagetracker.domain.cloudsync.AssistantSetupStep
+import com.michlind.packagetracker.ui.assistantsetup.AssistantOnboarding
+import com.michlind.packagetracker.ui.assistantsetup.OnboardingActions
+import com.michlind.packagetracker.ui.assistantsetup.OnboardingUi
+import com.michlind.packagetracker.ui.theme.PackageTrackerTheme
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * Renders the assistant onboarding to PNG files, for looking at. Not a
+ * comparison test: it runs only when the environment variable
+ * SCREENSHOTS_DIR names a folder, and is skipped otherwise.
+ *
+ *   SCREENSHOTS_DIR=C:/some/folder ./gradlew :app:testDebugUnitTest --tests "*ScreenshotsTest"
+ *
+ * Everything shown is made up: no key, no account and no real package.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], application = Application::class)
+class ScreenshotsTest {
+
+    private val dir: File? = System.getenv("SCREENSHOTS_DIR")?.takeIf { it.isNotBlank() }?.let(::File)
+
+    @Before
+    fun setUp() {
+        assumeTrue("SCREENSHOTS_DIR is not set", dir != null)
+        dir!!.mkdirs()
+        System.setProperty("roborazzi.test.record", "true")
+    }
+
+    private val noActions = OnboardingActions(onClose = {}, onBack = {}, onPrimary = {}, onManage = {})
+
+    private fun ui(step: AssistantSetupStep) = OnboardingUi(
+        step = step,
+        signedIn = false,
+        ready = false,
+        busy = false,
+        abilities = setOf(AssistantAbility.SET_LOCAL_TRACKING, AssistantAbility.ADD_PACKAGE, AssistantAbility.UPDATE_TRACKING),
+        askBeforeAdding = true
+    )
+
+    private val pages: List<Pair<String, OnboardingUi>> = listOf(
+        "1-meet-your-assistant" to ui(AssistantSetupStep.WELCOME),
+        "2-what-may-it-do" to ui(AssistantSetupStep.PERMISSIONS).copy(signedIn = true),
+        "2b-getting-ready" to ui(AssistantSetupStep.PREPARING).copy(signedIn = true),
+        "2c-getting-ready-failed" to ui(AssistantSetupStep.PREPARING).copy(
+            signedIn = true, problem = "It is taking too long. Check your connection and try again."
+        ),
+        "3-connect-it" to ui(AssistantSetupStep.CONNECT).copy(signedIn = true, ready = true, promptCopied = true),
+        "4-all-set" to ui(AssistantSetupStep.DONE).copy(signedIn = true, ready = true)
+    )
+
+    private fun shoot(name: String, dark: Boolean, fontScale: Float = 1f, still: Boolean = true, content: @Composable () -> Unit) {
+        RuntimeEnvironment.setQualifiers(if (dark) "+night" else "+notnight")
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    val density = LocalDensity.current
+                    CompositionLocalProvider(
+                        LocalDensity provides Density(density.density, fontScale),
+                        // Stills: no animation that never ends.
+                        // Photos do not load in that mode, so the cards turn it off.
+                        LocalInspectionMode provides still
+                    ) {
+                        PackageTrackerTheme(darkTheme = dark, dynamicColor = false) {
+                            Surface(Modifier.fillMaxSize()) { Box { content() } }
+                        }
+                    }
+                }
+            }
+            // Let the stand-in photos arrive before the picture is taken.
+            repeat(10) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(50)
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            scenario.onActivity { activity ->
+                activity.window.decorView.captureRoboImage(File(dir, "$name.png").path)
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    fun onboardingLight() = pages.forEach { (name, ui) ->
+        shoot("onboarding-light-$name", dark = false) { AssistantOnboarding(ui, noActions) }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    fun onboardingDark() = pages.forEach { (name, ui) ->
+        shoot("onboarding-dark-$name", dark = true) { AssistantOnboarding(ui, noActions) }
+    }
+
+    // --- Cards with the "added by your assistant" badge ----------------------
+
+    private fun assistantPackage(id: Long, name: String, photo: String?) = samplePackage(
+        id = id, name = name, trackingNumber = "TEST$id", status = PackageStatus.IN_TRANSIT, photoUri = photo
+    ).copy(externalOrderId = "assistant:exampleshop:$id")
+
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    private fun fakePhotos() {
+        val context = RuntimeEnvironment.getApplication()
+        // Flat colours stand in for a light and a dark product photo.
+        val engine = FakeImageLoaderEngine.Builder()
+            .intercept({ it.toString().contains("light") }, ColorDrawable(0xFFF4F1EA.toInt()))
+            .intercept({ it.toString().contains("dark") }, ColorDrawable(0xFF1B1D22.toInt()))
+            .intercept({ it.toString().contains("red") }, ColorDrawable(0xFFB4473A.toInt()))
+            .intercept({ it.toString().contains("green") }, ColorDrawable(0xFF3D7A57.toInt()))
+            .default(ColorDrawable(0xFF8AA4C8.toInt()))
+            .build()
+        Coil.setImageLoader(ImageLoader.Builder(context)
+            .components { add(engine) }
+            .dispatcher(kotlinx.coroutines.Dispatchers.Main.immediate)
+            .build())
+    }
+
+    @Composable
+    private fun Cards() {
+        Column(modifier = Modifier.padding(vertical = 12.dp)) {
+            val cardModifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+            PackageCard(assistantPackage(1, "Desk lamp (light photo)", "file:///light.jpg"), onClick = {}, modifier = cardModifier)
+            PackageCard(assistantPackage(2, "Coffee beans (dark photo)", "file:///dark.jpg"), onClick = {}, modifier = cardModifier)
+            PackageCard(assistantPackage(3, "Wiper blades (no photo)", null), onClick = {}, modifier = cardModifier)
+            PackageCard(
+                assistantPackage(4, "Six small parts (many items)", "file:///light1.jpg").copy(
+                    itemCount = 6,
+                    itemPhotoUris = listOf("file:///dark2.jpg", "file:///red3.jpg", "file:///green4.jpg", "file:///light5.jpg")
+                ),
+                onClick = {}, modifier = cardModifier
+            )
+            PackageCard(
+                samplePackage(id = 5, name = "Headphones (not from the assistant)", trackingNumber = "TEST5", photoUri = "file:///light6.jpg"),
+                onClick = {}, modifier = cardModifier
+            )
+            // Two packages under one tracking number: the group card and its rows.
+            val grouped = listOf(
+                assistantPackage(6, "Phone case (group, from the assistant)", "file:///dark7.jpg"),
+                samplePackage(id = 7, name = "Screen protector (group)", trackingNumber = "TEST6", photoUri = "file:///light8.jpg")
+            ).map { it.copy(trackingNumber = "TESTGROUP") }
+            PackageGroupCard(
+                group = PackageGroup("TESTGROUP", grouped, PackageStatus.IN_TRANSIT, grouped.first().lastUpdated),
+                onPackageClick = {}, modifier = cardModifier
+            )
+        }
+    }
+
+    // --- What's New with the highlighted card -------------------------------
+
+    @Composable
+    private fun WhatsNew() {
+        com.michlind.packagetracker.ui.home.WhatsNewContent(
+            version = "1.4.6",
+            items = com.michlind.packagetracker.ui.changelog.Changelog.ITEMS,
+            onDismiss = {},
+            onHighlightAction = {}
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    fun whatsNewLight() = shoot("whats-new-light", dark = false) { WhatsNew() }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    fun whatsNewDark() = shoot("whats-new-dark", dark = true) { WhatsNew() }
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi")
+    fun whatsNewSmallScreenLargeFont() =
+        shoot("whats-new-small-largefont", dark = false, fontScale = 1.5f) { WhatsNew() }
+
+    // --- The side menu -------------------------------------------------------
+
+    @Composable
+    private fun Drawer() {
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.32f))) {
+            com.michlind.packagetracker.ui.home.AppDrawerContent(
+                currentSort = com.michlind.packagetracker.domain.model.SortMode.entries.first(),
+                onSortSelected = {},
+                onSearch = {},
+                onStatistics = {},
+                onAssistant = {},
+                onSettings = {},
+                onClose = {},
+                assistantConnected = true
+            )
+        }
+    }
+
+    private val drawerName get() = System.getenv("DRAWER_NAME") ?: "drawer"
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    fun drawerLight() = shoot("$drawerName-light", dark = false) { Drawer() }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    fun drawerDark() = shoot("$drawerName-dark", dark = true) { Drawer() }
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi")
+    fun drawerSmallScreenLargeFont() =
+        shoot("$drawerName-small-largefont", dark = false, fontScale = 1.5f) { Drawer() }
+
+    // --- Combined packages: closed and open, and the setting ----------------
+
+    @Composable
+    private fun CombinedCardsSample() {
+        val cardModifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+        val items = listOf(
+            assistantPackage(11, "Phone case", "file:///dark11.jpg"),
+            samplePackage(id = 12, name = "Screen protector", trackingNumber = "T", photoUri = "file:///light12.jpg"),
+            samplePackage(id = 13, name = "Charging cable", trackingNumber = "T", photoUri = "file:///green13.jpg")
+        ).map { it.copy(trackingNumber = "TESTGROUP") }
+        val group = PackageGroup("TESTGROUP", items, PackageStatus.IN_TRANSIT, items.first().lastUpdated)
+        Column(modifier = Modifier.padding(vertical = 12.dp)) {
+            PackageGroupCard(group = group, onPackageClick = {}, modifier = cardModifier, expanded = false, onToggleExpanded = {})
+            PackageGroupCard(group = group, onPackageClick = {}, modifier = cardModifier, expanded = true, onToggleExpanded = {})
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
+                com.michlind.packagetracker.ui.settings.CombinedPackagesSetting(open = false, onChange = {})
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h800dp-xxhdpi")
+    fun combinedLight() {
+        fakePhotos()
+        shoot("combined-packages-light", dark = false, still = false) { CombinedCardsSample() }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h800dp-xxhdpi")
+    fun combinedDark() {
+        fakePhotos()
+        shoot("combined-packages-dark", dark = true, still = false) { CombinedCardsSample() }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h1100dp-xxhdpi")
+    fun cardsLight() {
+        fakePhotos()
+        shoot("cards-assistant-badge-light", dark = false, still = false) { Cards() }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h1100dp-xxhdpi")
+    fun cardsDark() {
+        fakePhotos()
+        shoot("cards-assistant-badge-dark", dark = true, still = false) { Cards() }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi")
+    fun onboardingSmallScreenLargeFont() = pages.forEach { (name, ui) ->
+        shoot("onboarding-small-largefont-$name", dark = false, fontScale = 1.5f) { AssistantOnboarding(ui, noActions) }
+    }
+}

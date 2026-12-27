@@ -10,6 +10,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
+import com.michlind.packagetracker.data.cloudsync.CloudSyncManager
 import com.michlind.packagetracker.data.preferences.AliImportPreferenceRepository
 import com.michlind.packagetracker.data.preferences.SortPreferenceRepository
 import com.michlind.packagetracker.data.preferences.SyncOnResumePreferenceRepository
@@ -90,8 +91,13 @@ data class PackageGroup(
     // 6 = delivered). Statuses with no stage of their own (exception,
     // unknown) are placed by their progress rate instead of sinking to the
     // bottom.
+    // A package the user's assistant added is placed by its simple stage, so
+    // every "On the way" one sorts together whatever status was stored.
     val stage: Int
-        get() = status.stepIndex.takeIf { it >= 0 } ?: (progress * 6f).toInt()
+        get() = packages.firstOrNull { it.status == status }
+            ?.let { com.michlind.packagetracker.domain.cloudsync.AssistantStages.sortStep(it) }
+            ?: status.stepIndex.takeIf { it >= 0 }
+            ?: (progress * 6f).toInt()
 }
 
 // Cainiao's progressRate when available; otherwise a coarse rate derived
@@ -227,11 +233,19 @@ class HomeViewModel @Inject constructor(
     private val importPrefs: AliImportPreferenceRepository,
     private val changelogPrefs: ChangelogPreferenceRepository,
     private val syncOnResumePrefs: SyncOnResumePreferenceRepository,
+    private val combinedCardsPrefs: com.michlind.packagetracker.data.preferences.CombinedCardsPreferenceRepository,
     private val checkForUpdate: CheckForUpdateUseCase,
     private val appUpdater: AppUpdater,
     private val smsRepository: SmsRepository,
-    private val gson: Gson
+    private val gson: Gson,
+    private val cloudSync: CloudSyncManager,
+    cloudSyncPrefs: com.michlind.packagetracker.data.preferences.CloudSyncPreferenceRepository
 ) : ViewModel() {
+
+    /** False in a build without Firebase settings; the side-menu entry is hidden then. */
+    val assistantAvailable: Boolean get() = cloudSync.status.value.available
+    /** For the side menu: whether an assistant is connected right now. */
+    val assistantConnected: StateFlow<Boolean> = cloudSyncPrefs.assistantConnected
 
     val sortMode: StateFlow<SortMode> = sortPrefs.mode
 
@@ -270,6 +284,20 @@ class HomeViewModel @Inject constructor(
     private val _refreshingTrackingNumbers = MutableStateFlow<Set<String>>(emptySet())
     val refreshingTrackingNumbers: StateFlow<Set<String>> =
         _refreshingTrackingNumbers.asStateFlow()
+
+    // True while a status sync runs. Packages without a tracking number have
+    // nothing to look up at the carrier, but they are part of the sync (the
+    // assistant's requests update them), so their cards animate for this long.
+    // Which combined-package cards show their items (see CombinedCards).
+    private val _combinedCards = MutableStateFlow(CombinedCards(combinedCardsPrefs.openByDefault.value))
+    val combinedCards: StateFlow<CombinedCards> = _combinedCards.asStateFlow()
+
+    fun toggleCombinedCard(trackingNumber: String) {
+        _combinedCards.value = _combinedCards.value.toggled(trackingNumber)
+    }
+
+    private val _syncingUntracked = MutableStateFlow(false)
+    val syncingUntracked: StateFlow<Boolean> = _syncingUntracked.asStateFlow()
 
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
@@ -424,6 +452,11 @@ class HomeViewModel @Inject constructor(
     }
 
     init {
+        viewModelScope.launch {
+            combinedCardsPrefs.openByDefault.collect { open ->
+                _combinedCards.value = _combinedCards.value.withDefault(open)
+            }
+        }
         ProcessLifecycleOwner.get().lifecycle.addObserver(processLifecycleObserver)
 
         // Detect a lost AliExpress session on cold launch (cookie-only, no
@@ -708,6 +741,13 @@ class HomeViewModel @Inject constructor(
                 // skip it because their interesting work is the AliExpress
                 // pull plus a targeted post-import refresh.
                 if (runStatusSync) {
+                    // Cloud sync, first half (optional; does nothing unless
+                    // the user is signed in): apply what the assistant asked
+                    // for, so the lookup below covers packages it added.
+                    // Never throws and never shows an error here.
+                    _syncingUntracked.value = true
+                    cloudSync.beforeRefresh()
+
                     // Query the DB directly rather than reading from
                     // activeGroups.value / receivedGroups.value — on cold
                     // start the StateFlows are still emitting their initial
@@ -736,6 +776,7 @@ class HomeViewModel @Inject constructor(
                     }
                     refreshTnsRateLimited(tnsForRefresh)
                     _refreshingTrackingNumbers.value = emptySet()
+                    _syncingUntracked.value = false
 
                     // SMS scan: walk the inbox for matches and cache them.
                     // Includes the user-supplied local-courier TNs (typed in
@@ -817,6 +858,10 @@ class HomeViewModel @Inject constructor(
                     }
                 }
 
+                // Cloud sync (optional): upload a fresh snapshot now that the
+                // import is over. A no-op unless an assistant is connected.
+                cloudSync.requestSync()
+
                 // Connection bookkeeping. A Completed import means we reached
                 // the order list → the user is connected; remember it. A
                 // Skipped outcome means AliExpress bounced us to the login page
@@ -877,7 +922,12 @@ class HomeViewModel @Inject constructor(
             } catch (_: Exception) {
                 _errorMessage.value = "Failed to refresh packages"
             } finally {
+                // Cloud sync, second half: upload, then the assistant's
+                // photos. Runs on its own, also when the refresh above
+                // failed, so the indicator stops without waiting for it.
+                if (runStatusSync) cloudSync.afterRefresh()
                 _refreshingTrackingNumbers.value = emptySet()
+                _syncingUntracked.value = false
                 _isRefreshing.value = false
                 _bgImportActive.value = false
                 _bgImportProgress.value = null

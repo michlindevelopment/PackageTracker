@@ -25,11 +25,16 @@ import com.michlind.packagetracker.ui.debug.RawResponseScreen
 import com.michlind.packagetracker.ui.detail.DetailScreen
 import com.michlind.packagetracker.ui.home.HomeScreen
 import com.michlind.packagetracker.ui.search.SearchScreen
+import com.michlind.packagetracker.ui.assistant.AssistantScreen
 import com.michlind.packagetracker.ui.settings.SettingsScreen
 import com.michlind.packagetracker.ui.statistics.StatisticsScreen
 
 @Composable
-fun AppNavigation(startPackageId: Long? = null, sharedImageUri: Uri? = null) {
+fun AppNavigation(
+    startPackageId: Long? = null,
+    sharedImageUri: Uri? = null,
+    openAssistant: Boolean = false
+) {
     val navController = rememberNavController()
 
     // Navigate to detail if opened from notification
@@ -37,6 +42,11 @@ fun AppNavigation(startPackageId: Long? = null, sharedImageUri: Uri? = null) {
         if (startPackageId != null) {
             navController.navigate(Screen.Detail.createRoute(startPackageId))
         }
+    }
+
+    // Opened from the notification about what the assistant did.
+    LaunchedEffect(openAssistant) {
+        if (openAssistant) navController.navigate(Screen.Assistant.route)
     }
 
     NavHost(
@@ -91,6 +101,9 @@ fun AppNavigation(startPackageId: Long? = null, sharedImageUri: Uri? = null) {
                 onStatisticsClick = {
                     navController.navigateFromUser(Screen.Statistics.route)
                 },
+                onAssistantClick = {
+                    navController.navigateFromUser(Screen.Assistant.route)
+                },
                 onSignInToAliExpress = {
                     navController.navigateFromUser(Screen.AliLogin.route)
                 },
@@ -125,7 +138,15 @@ fun AppNavigation(startPackageId: Long? = null, sharedImageUri: Uri? = null) {
                 onBack = { navController.popBackStack() },
                 onSignInToAliExpress = {
                     navController.navigateFromUser(Screen.AliLogin.route)
-                }
+                },
+                onOpenAssistant = { navController.navigateFromUser(Screen.Assistant.route) }
+            )
+        }
+
+        composable(Screen.Assistant.route) {
+            AssistantScreen(
+                onBack = { navController.popBackStack() },
+                onOpenPackage = { id -> navController.navigate(Screen.Detail.createRoute(id)) }
             )
         }
 

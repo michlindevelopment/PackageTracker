@@ -1,0 +1,16 @@
+# Optional. Copy to firebase.properties (ignored by git) and fill in to enable
+# Cloud sync. All four values come from the Firebase console:
+#   Project settings > General        projectId, apiKey (Web API key),
+#                                     applicationId (the Android app's "App ID",
+#                                     looks like 1:1234567890:android:abcdef)
+#   Authentication > Sign-in method > Google > Web SDK configuration
+#                                     webClientId (ends with
+#                                     .apps.googleusercontent.com)
+# Leave them empty, or delete the file, to build without Cloud sync.
+projectId=
+applicationId=
+# Optional: the App ID of the Android app registered for the debug package
+# (com.michlind.packagetracker.debug). Debug builds use applicationId if empty.
+applicationIdDebug=
+apiKey=
+webClientId=

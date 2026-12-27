@@ -39,8 +39,20 @@ interface PackageDao {
     // user marked received early but whose carrier status hasn't actually
     // reached DELIVERED yet — Cainiao may still have new events for them.
     // Excludes NOT_YET_SENT (no real TN to query) and DELIVERED (terminal).
-    @Query("SELECT * FROM packages WHERE trackingNumber != '' AND status NOT IN ('NOT_YET_SENT', 'DELIVERED')")
+    // A package that only shows DELIVERED because the user's assistant said
+    // so, while the carrier itself is not there yet, is still asked about.
+    @Query(
+        "SELECT * FROM packages WHERE trackingNumber != '' AND status != 'NOT_YET_SENT' " +
+            "AND (status != 'DELIVERED' OR (carrierStatus IS NOT NULL AND carrierStatus != 'DELIVERED'))"
+    )
     suspend fun getPackagesEligibleForRefresh(): List<PackageEntity>
+
+    // Returns the number of rows changed (0 or 1); see AssistantPhotoSql.
+    @Query(AssistantPhotoSql.SET)
+    suspend fun setAssistantPhoto(id: Long, uri: String): Int
+
+    @Query(AssistantPhotoSql.RESTORE)
+    suspend fun restoreAssistantPhoto(id: Long, current: String, previous: String?): Int
 
     @Query("SELECT * FROM packages WHERE trackingNumber = :trackingNumber")
     suspend fun getByTrackingNumber(trackingNumber: String): List<PackageEntity>
@@ -50,6 +62,10 @@ interface PackageDao {
 
     @Query("SELECT externalOrderId FROM packages WHERE (externalOrderId LIKE 'ali:%' OR externalOrderId LIKE 'ali-edited:%') AND trackingNumber != ''")
     suspend fun getAliExternalOrderIdsWithTracking(): List<String>
+
+    // Packages the user's assistant added (see ASSISTANT_ORDER_PREFIX).
+    @Query("SELECT * FROM packages WHERE externalOrderId LIKE 'assistant:%'")
+    suspend fun getAssistantPackages(): List<PackageEntity>
 
     @Query("SELECT COUNT(*) FROM packages WHERE externalOrderId LIKE 'ali:%'")
     suspend fun countAliPackages(): Int
@@ -67,6 +83,17 @@ interface PackageDao {
     // anything that changed.
     @Query("SELECT id, trackingNumber FROM packages WHERE isReceived = 0")
     suspend fun getNonReceivedTrackingSnapshot(): List<TrackingSnapshotRow>
+
+    // Cloud sync snapshot: everything not received, plus what was received
+    // since :receivedSince. Rows from before receivedAt existed (0) fall back
+    // to lastUpdated, which marking as received also sets.
+    @Query("SELECT * FROM packages WHERE isReceived = 0 OR receivedAt >= :receivedSince OR (receivedAt = 0 AND lastUpdated >= :receivedSince)")
+    suspend fun getPackagesForSnapshot(receivedSince: Long): List<PackageEntity>
+
+    // Every package, received ones included: an assistant's request is
+    // checked against all of them so nothing is added twice.
+    @Query("SELECT * FROM packages")
+    suspend fun getAll(): List<PackageEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: PackageEntity): Long

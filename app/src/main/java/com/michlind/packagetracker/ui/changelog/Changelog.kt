@@ -17,13 +17,26 @@ object Changelog {
         BUGFIX("Fix")
     }
 
-    data class Item(val kind: Kind, val text: String)
+    /**
+     * Optional: shows the item as a large card with a picture at the top of
+     * the screen instead of a plain row. For the one big thing of a release;
+     * a release without one looks as before.
+     */
+    data class Highlight(val title: String, val note: String, val action: String)
+
+    data class Item(val kind: Kind, val text: String, val highlight: Highlight? = null)
 
     val ITEMS: List<Item> = listOf(
-        Item(Kind.NEW, "When the local courier texts you that a package is waiting, it now shows as Awaiting Pickup, even if the tracking itself never updates. Needs the SMS plugin."),
-        Item(Kind.NEW, "You get a notification when a pickup text moves a package to Awaiting Pickup."),
-        Item(Kind.IMPROVEMENT, "Syncing is faster and asks for the Cainiao verification less often: all packages are now checked in one request."),
-        Item(Kind.IMPROVEMENT, "The AliExpress import finishes sooner."),
-        Item(Kind.IMPROVEMENT, "Sorting by arriving soonest now goes by how far along each package is.")
+        Item(
+            Kind.NEW,
+            "Connect your own AI assistant. It can see your packages, add new ones and update their tracking.",
+            highlight = Highlight(
+                title = "Personal Assistant",
+                note = "Optional. Off until you set it up.",
+                action = "Set it up"
+            )
+        ),
+        Item(Kind.BUGFIX, "The AliExpress sign-in shows the phone-sized page again."),
+        Item(Kind.NEW, "Combined packages open and close with a small arrow. Settings has a choice for how they start: closed or open.")
     )
 }

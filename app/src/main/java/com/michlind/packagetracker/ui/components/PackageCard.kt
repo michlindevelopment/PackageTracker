@@ -70,7 +70,8 @@ fun PackageCard(
     onLongClick: (() -> Unit)? = null,
     isRefreshing: Boolean = false
 ) {
-    val (statusColor, _) = pkg.status.colorAndIcon()
+    val statusLook = pkg.statusLook()
+    val statusColor = statusLook.color
     val gradient = Brush.linearGradient(
         colors = listOf(
             statusColor.copy(alpha = 0.18f),
@@ -109,7 +110,8 @@ fun PackageCard(
                     pkg = pkg,
                     placeholderTint = statusColor.copy(alpha = 0.7f),
                     placeholderSize = 38.dp,
-                    contentDescription = "Package photo"
+                    contentDescription = "Package photo",
+                    assistantMarkSize = 22.dp
                 )
             }
 
@@ -182,7 +184,7 @@ fun PackageCard(
                                 .padding(end = 8.dp)
                         )
                     } else Spacer(Modifier.width(0.dp))
-                    StatusBadge(status = pkg.status, isRefreshing = isRefreshing)
+                    StatusBadge(status = pkg.status, isRefreshing = isRefreshing, look = statusLook)
                 }
             }
         }
@@ -235,6 +237,14 @@ private fun PackageCardPreview() {
                         actionCode = ""
                     )
                 ),
+                onClick = {}
+            )
+            PackageCard(
+                pkg = com.michlind.packagetracker.ui.preview.samplePackage(
+                    id = 5,
+                    name = "Running shoes (added by the assistant)",
+                    status = com.michlind.packagetracker.domain.model.PackageStatus.IN_TRANSIT
+                ).copy(externalOrderId = "assistant:shop:1"),
                 onClick = {}
             )
         }

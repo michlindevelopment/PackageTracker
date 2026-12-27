@@ -184,7 +184,10 @@ class AddEditViewModel @Inject constructor(
                 },
                 // The "edited" prefix has no order-page fallback in aliLink,
                 // so pin the link in aliUrl.
-                aliUrl = existing?.aliLink
+                aliUrl = existing?.aliLink,
+                // Keep what the assistant reported and its order number.
+                assistantEvents = existing?.assistantEvents ?: emptyList(),
+                orderNumber = existing?.orderNumber
             )
 
             val savedId = if (editingPackageId != null) {

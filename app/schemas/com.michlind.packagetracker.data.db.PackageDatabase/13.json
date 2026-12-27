@@ -1,0 +1,430 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 13,
+    "identityHash": "b7d847934b38bcc619b8b282814d5d0c",
+    "entities": [
+      {
+        "tableName": "packages",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `trackingNumber` TEXT NOT NULL, `name` TEXT NOT NULL, `photoUri` TEXT, `status` TEXT NOT NULL, `statusDescription` TEXT NOT NULL, `lastEventDescription` TEXT NOT NULL, `lastEventTime` INTEGER NOT NULL, `lastUpdated` INTEGER NOT NULL, `isReceived` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `eventsJson` TEXT NOT NULL, `estimatedDeliveryTime` INTEGER, `daysInTransit` TEXT, `originCountry` TEXT, `destCountry` TEXT, `externalOrderId` TEXT, `progressRate` REAL, `destCarrierName` TEXT, `destCarrierPhone` TEXT, `destCarrierUrl` TEXT, `destCarrierEmail` TEXT, `localTrackingNumber` TEXT, `rawApiJson` TEXT, `itemCount` INTEGER NOT NULL DEFAULT 1, `itemPhotosJson` TEXT, `receivedAt` INTEGER NOT NULL DEFAULT 0, `priceAmount` REAL, `priceCurrency` TEXT, `storeName` TEXT, `aliUrl` TEXT, `assistantEventsJson` TEXT, `orderNumber` TEXT, `carrierStatus` TEXT, `assistantPhotoUri` TEXT)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "trackingNumber",
+            "columnName": "trackingNumber",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "photoUri",
+            "columnName": "photoUri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "statusDescription",
+            "columnName": "statusDescription",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastEventDescription",
+            "columnName": "lastEventDescription",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastEventTime",
+            "columnName": "lastEventTime",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastUpdated",
+            "columnName": "lastUpdated",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isReceived",
+            "columnName": "isReceived",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "eventsJson",
+            "columnName": "eventsJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "estimatedDeliveryTime",
+            "columnName": "estimatedDeliveryTime",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "daysInTransit",
+            "columnName": "daysInTransit",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "originCountry",
+            "columnName": "originCountry",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "destCountry",
+            "columnName": "destCountry",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "externalOrderId",
+            "columnName": "externalOrderId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "progressRate",
+            "columnName": "progressRate",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "destCarrierName",
+            "columnName": "destCarrierName",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "destCarrierPhone",
+            "columnName": "destCarrierPhone",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "destCarrierUrl",
+            "columnName": "destCarrierUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "destCarrierEmail",
+            "columnName": "destCarrierEmail",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "localTrackingNumber",
+            "columnName": "localTrackingNumber",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "rawApiJson",
+            "columnName": "rawApiJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "itemCount",
+            "columnName": "itemCount",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "itemPhotosJson",
+            "columnName": "itemPhotosJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "receivedAt",
+            "columnName": "receivedAt",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "priceAmount",
+            "columnName": "priceAmount",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "priceCurrency",
+            "columnName": "priceCurrency",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "storeName",
+            "columnName": "storeName",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "aliUrl",
+            "columnName": "aliUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "assistantEventsJson",
+            "columnName": "assistantEventsJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "orderNumber",
+            "columnName": "orderNumber",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "carrierStatus",
+            "columnName": "carrierStatus",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "assistantPhotoUri",
+            "columnName": "assistantPhotoUri",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_packages_externalOrderId",
+            "unique": false,
+            "columnNames": [
+              "externalOrderId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_packages_externalOrderId` ON `${TABLE_NAME}` (`externalOrderId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "tracking_sms",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `trackingNumber` TEXT NOT NULL, `smsId` INTEGER NOT NULL, `sender` TEXT NOT NULL, `body` TEXT NOT NULL, `timestamp` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "trackingNumber",
+            "columnName": "trackingNumber",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "smsId",
+            "columnName": "smsId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sender",
+            "columnName": "sender",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "body",
+            "columnName": "body",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timestamp",
+            "columnName": "timestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_tracking_sms_trackingNumber",
+            "unique": false,
+            "columnNames": [
+              "trackingNumber"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_tracking_sms_trackingNumber` ON `${TABLE_NAME}` (`trackingNumber`)"
+          },
+          {
+            "name": "index_tracking_sms_trackingNumber_smsId",
+            "unique": true,
+            "columnNames": [
+              "trackingNumber",
+              "smsId"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_tracking_sms_trackingNumber_smsId` ON `${TABLE_NAME}` (`trackingNumber`, `smsId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "assistant_activity",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `commandId` TEXT NOT NULL, `type` TEXT NOT NULL, `state` TEXT NOT NULL, `reason` TEXT, `packageId` INTEGER, `packageName` TEXT NOT NULL, `summary` TEXT NOT NULL, `payloadJson` TEXT, `undoJson` TEXT, `createdAt` INTEGER NOT NULL, `imageUrl` TEXT, `imageResult` TEXT, `imageFile` TEXT, `imagePrev` TEXT)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "commandId",
+            "columnName": "commandId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "type",
+            "columnName": "type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "reason",
+            "columnName": "reason",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "packageId",
+            "columnName": "packageId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "packageName",
+            "columnName": "packageName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "summary",
+            "columnName": "summary",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "payloadJson",
+            "columnName": "payloadJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "undoJson",
+            "columnName": "undoJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "imageUrl",
+            "columnName": "imageUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "imageResult",
+            "columnName": "imageResult",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "imageFile",
+            "columnName": "imageFile",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "imagePrev",
+            "columnName": "imagePrev",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_assistant_activity_commandId",
+            "unique": true,
+            "columnNames": [
+              "commandId"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_assistant_activity_commandId` ON `${TABLE_NAME}` (`commandId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "assistant_source_keys",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sourceKey` TEXT NOT NULL, `packageId` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`sourceKey`))",
+        "fields": [
+          {
+            "fieldPath": "sourceKey",
+            "columnName": "sourceKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "packageId",
+            "columnName": "packageId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "sourceKey"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'b7d847934b38bcc619b8b282814d5d0c')"
+    ]
+  }
+}

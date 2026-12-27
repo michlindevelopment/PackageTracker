@@ -64,6 +64,7 @@ class SettingsViewModel @Inject constructor(
     private val importPrefs: AliImportPreferenceRepository,
     private val notificationPrefs: NotificationPreferenceRepository,
     private val syncOnResumePrefs: SyncOnResumePreferenceRepository,
+    private val combinedCardsPrefs: com.michlind.packagetracker.data.preferences.CombinedCardsPreferenceRepository,
     private val mockTrackingPrefs: MockTrackingPreferenceRepository,
     private val packageRepository: PackageRepository,
     private val checkForUpdate: CheckForUpdateUseCase,
@@ -160,6 +161,9 @@ class SettingsViewModel @Inject constructor(
     val syncOnResumeEnabled: StateFlow<Boolean> = syncOnResumePrefs.enabled
     fun setSyncOnResumeEnabled(value: Boolean) = syncOnResumePrefs.setEnabled(value)
 
+    val combinedCardsOpen: StateFlow<Boolean> = combinedCardsPrefs.openByDefault
+    fun setCombinedCardsOpen(value: Boolean) = combinedCardsPrefs.setOpenByDefault(value)
+
     val mockTrackingEnabled: StateFlow<Boolean> = mockTrackingPrefs.enabled
     fun setMockTrackingEnabled(value: Boolean) = mockTrackingPrefs.setEnabled(value)
 
@@ -210,7 +214,7 @@ class SettingsViewModel @Inject constructor(
                 context = context,
                 packageId = pkg.id,
                 packageName = displayName,
-                newStatus = pkg.status.displayName,
+                newStatus = com.michlind.packagetracker.domain.cloudsync.AssistantStages.statusLabel(pkg),
                 photoUri = pkg.photoUri
             )
             // Success feedback is the notification itself — no snackbar needed.

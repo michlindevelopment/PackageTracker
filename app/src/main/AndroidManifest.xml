@@ -87,6 +87,12 @@
             android:name=".data.updater.InstallResultReceiver"
             android:exported="false" />
 
+        <!-- "Undo" on the notification posted when an assistant changed a
+             local tracking number through Cloud sync. -->
+        <receiver
+            android:name=".data.cloudsync.CloudSyncUndoReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

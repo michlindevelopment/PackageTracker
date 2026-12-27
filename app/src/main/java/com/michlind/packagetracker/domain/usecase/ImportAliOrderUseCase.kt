@@ -1,6 +1,7 @@
 package com.michlind.packagetracker.domain.usecase
 
 import android.util.Log
+import com.michlind.packagetracker.domain.cloudsync.AssistantTakeover
 import com.michlind.packagetracker.domain.model.ALI_EDITED_ORDER_PREFIX
 import com.michlind.packagetracker.domain.model.AliImportMode
 import com.michlind.packagetracker.domain.model.AliOrderImport
@@ -81,6 +82,13 @@ class ImportAliOrderUseCase @Inject constructor(
         )
 
         return runCatching {
+            // The user's assistant may have added this order (from a shop or
+            // courier email) before the import saw it. Then that package
+            // becomes the AliExpress one instead of a second one appearing.
+            val fromAssistant = if (existing == null && !cancelled) {
+                AssistantTakeover.find(order.orderId, tn, repository.getAssistantPackages())
+            } else null
+
             when {
                 // A cancelled order is not a package. Never add one; drop the
                 // one we have if it never shipped and the user hasn't touched
@@ -97,6 +105,48 @@ class ImportAliOrderUseCase @Inject constructor(
                     } else {
                         Log.d(TAG, "  -> SKIPPED (cancelled on AliExpress, but shipped or received)")
                         ImportResult.SKIPPED
+                    }
+                }
+
+                fromAssistant != null -> {
+                    // Only fetch a photo when the package has none of its own.
+                    val localPhoto = if (fromAssistant.photoUri.isNullOrBlank()) {
+                        order.imageUrl?.let { imageDownloader.download(it, fileBaseName = order.orderId) }
+                    } else null
+                    val itemPhotos = if (itemCount > 1) {
+                        downloadItemPhotos(order.orderId, imageUrls, localPhoto)
+                    } else emptyList()
+                    val sibling = if (tn.isNotBlank()) {
+                        repository.getPackagesByTrackingNumber(tn).firstOrNull { it.id != fromAssistant.id }
+                    } else null
+                    val parcelReceivedAt = if (received) null
+                        else receivedParcelTime(tn, excludeId = fromAssistant.id)
+                    // Read again: the downloads above can take seconds, and
+                    // the user may have edited, received or deleted it since.
+                    val current = repository.getPackageById(fromAssistant.id)?.takeIf { it.isFromAssistant }
+                    if (current == null) {
+                        Log.d(TAG, "  -> SKIPPED (assistant package changed during import)")
+                        ImportResult.SKIPPED
+                    } else {
+                        val taken = AssistantTakeover.takeOver(
+                            current,
+                            AssistantTakeover.AliFacts(
+                                order = order,
+                                tracking = tn,
+                                received = received,
+                                notYetShipped = notYetShipped,
+                                itemCount = itemCount,
+                                photoUri = localPhoto,
+                                itemPhotoUris = itemPhotos,
+                                parcelReceivedAt = parcelReceivedAt,
+                                sibling = sibling
+                            ),
+                            nowMs = System.currentTimeMillis()
+                        )
+                        repository.updatePackage(taken)
+                        repository.assistantPackageBecameAliOrder(taken.id)
+                        Log.d(TAG, "  -> TOOK OVER assistant package id=${taken.id} as ${taken.externalOrderId}")
+                        ImportResult.UPGRADED
                     }
                 }
 
@@ -312,6 +362,16 @@ class ImportAliOrderUseCase @Inject constructor(
                         }
                     }
 
+                    // An assistant-added package on this order's tracking
+                    // number is the same parcel (the assistant added it
+                    // before this order had its number). Join it into this
+                    // one, so the parcel does not show as two orders.
+                    val twin = AssistantTakeover.findForMerge(updated, repository.getAssistantPackages())
+                    if (twin != null) {
+                        updated = AssistantTakeover.merge(updated, twin)
+                        reasons += "joined assistant package ${twin.id}"
+                    }
+
                     if (reasons.isEmpty()) {
                         Log.d(TAG, "  -> SKIPPED (already imported, no change)")
                         ImportResult.SKIPPED
@@ -330,6 +390,9 @@ class ImportAliOrderUseCase @Inject constructor(
                                 }
                         }
                         repository.updatePackage(updated)
+                        if (twin != null) {
+                            repository.assistantPackageBecameAliOrder(existing.id, absorbedId = twin.id)
+                        }
                         // No inline carrier refresh on TN changes either —
                         // the trailing syncStatus picks them up. (This used
                         // to also handle wiping the timeline before the

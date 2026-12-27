@@ -1,0 +1,10 @@
+{
+  "fields": {
+    "type": {"stringValue": "set_local_tracking"},
+    "request_id": {"stringValue": "3f2b8c1e-7a4d-4e9b-a1c6-5d0e9f8b7a61"},
+    "package_id": {"stringValue": "123"},
+    "value": {"stringValue": "RR123456789IL"},
+    "status": {"stringValue": "pending"},
+    "created_at": {"timestampValue": "2026-01-01T12:00:00Z"}
+  }
+}

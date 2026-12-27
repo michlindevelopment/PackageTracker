@@ -11,6 +11,10 @@ import com.michlind.packagetracker.data.db.PackageDao
 import com.michlind.packagetracker.data.db.PackageEntity
 import com.michlind.packagetracker.data.db.TrackingSmsDao
 import com.michlind.packagetracker.data.preferences.MockTrackingPreferenceRepository
+import com.michlind.packagetracker.data.db.AssistantDao
+import com.michlind.packagetracker.domain.cloudsync.AssistantPackages
+import com.michlind.packagetracker.domain.cloudsync.AssistantTakeover
+import com.michlind.packagetracker.domain.cloudsync.PackageChangeNotifier
 import com.michlind.packagetracker.domain.model.DestCarrierInfo
 import com.michlind.packagetracker.domain.model.PackageStatus
 import com.michlind.packagetracker.domain.model.TrackedPackage
@@ -34,7 +38,10 @@ class PackageRepositoryImpl @Inject constructor(
     private val smsDao: TrackingSmsDao,
     private val api: CainiaoApiService,
     private val gson: Gson,
-    private val mockPrefs: MockTrackingPreferenceRepository
+    private val mockPrefs: MockTrackingPreferenceRepository,
+    // Bumped after every write so Cloud sync knows a fresh snapshot is due.
+    private val changes: PackageChangeNotifier,
+    private val assistantDao: AssistantDao
 ) : PackageRepository {
 
     // Warm snapshot of TrackedPackage by id, populated as a side effect of
@@ -70,25 +77,50 @@ class PackageRepositoryImpl @Inject constructor(
     override suspend fun getNonReceivedPackages(): List<TrackedPackage> =
         dao.getNonReceivedPackages().map { it.toDomain() }
 
+    override suspend fun getPackagesForSnapshot(receivedSince: Long): List<TrackedPackage> =
+        dao.getPackagesForSnapshot(receivedSince).map { it.toDomain() }
+
+    override suspend fun getAllPackages(): List<TrackedPackage> =
+        dao.getAll().map { it.toDomain() }
+
     override suspend fun getPackagesEligibleForRefresh(): List<TrackedPackage> =
         dao.getPackagesEligibleForRefresh().map { it.toDomain() }
 
     override suspend fun addPackage(pkg: TrackedPackage): Long {
         val entity = pkg.toEntity()
-        return dao.insert(entity)
+        return dao.insert(entity).also { changes.notifyChanged() }
     }
 
     override suspend fun updatePackage(pkg: TrackedPackage) {
         dao.update(pkg.toEntity())
+        changes.notifyChanged()
     }
 
     override suspend fun deletePackage(id: Long) {
         dao.deleteById(id)
         cache.remove(id)
+        changes.notifyChanged()
     }
+
+    override suspend fun setAssistantPhoto(id: Long, uri: String): Boolean =
+        (dao.setAssistantPhoto(id, uri) > 0).also { changed ->
+            if (changed) {
+                cache.remove(id)
+                changes.notifyChanged()
+            }
+        }
+
+    override suspend fun restoreAssistantPhoto(id: Long, current: String, previous: String?): Boolean =
+        (dao.restoreAssistantPhoto(id, current, previous) > 0).also { changed ->
+            if (changed) {
+                cache.remove(id)
+                changes.notifyChanged()
+            }
+        }
 
     override suspend fun markAsReceived(id: Long, isReceived: Boolean) {
         dao.setReceived(id, isReceived, System.currentTimeMillis())
+        changes.notifyChanged()
     }
 
     override suspend fun setLocalTrackingNumber(id: Long, trackingNumber: String?) {
@@ -113,6 +145,7 @@ class PackageRepositoryImpl @Inject constructor(
             dao.setLocalTrackingNumber(id, normalized)
             cache[id]?.let { cache[id] = it.copy(localTrackingNumber = normalized) }
         }
+        changes.notifyChanged()
     }
 
     override suspend fun getActiveLocalTrackingNumbers(): List<String> =
@@ -226,6 +259,20 @@ class PackageRepositoryImpl @Inject constructor(
     override suspend fun getAliNotYetSentPackages(): List<TrackedPackage> =
         dao.getAliNotYetSentPackages().map { it.toDomain() }
 
+    override suspend fun getAssistantPackages(): List<TrackedPackage> =
+        dao.getAssistantPackages().map { it.toDomain() }
+
+    override suspend fun assistantPackageBecameAliOrder(packageId: Long, absorbedId: Long?) {
+        if (absorbedId != null && absorbedId != packageId) {
+            assistantDao.repointActivity(fromId = absorbedId, toId = packageId)
+            assistantDao.repointSourceKeys(fromId = absorbedId, toId = packageId)
+            dao.deleteById(absorbedId)
+            cache.remove(absorbedId)
+        }
+        assistantDao.markAddsTakenOver(packageId, AssistantTakeover.REASON_TAKEN_OVER)
+        changes.notifyChanged()
+    }
+
     override suspend fun getBlankTrackingPackageIds(): List<Long> =
         dao.getBlankTrackingPackageIds()
 
@@ -325,20 +372,44 @@ class PackageRepositoryImpl @Inject constructor(
         val eventsJson = gson.toJson(tracking.events)
         val firstEvent = tracking.events.firstOrNull()
         return existingRows.associate { existing ->
+            // Cainiao answered but knows nothing about this parcel, and the
+            // user's assistant has reported on it: keep what the assistant
+            // said. Only the time moves, so it is not asked again right away.
+            if (AssistantPackages.keepAssistantState(
+                    hasAssistantReports = !existing.assistantEventsJson.isNullOrBlank(),
+                    carrierEventCount = tracking.events.size
+                )
+            ) {
+                dao.update(existing.copy(lastUpdated = now))
+                return@associate existing.id to false
+            }
             // Cainiao never hears about the pickup scan for some parcels; the
             // courier's SMS, if we have one cached, fills that in.
-            val status = PickupSms.resolve(
+            val carrierStatus = PickupSms.resolve(
                 status = tracking.status,
                 latestEventTime = firstEvent?.time ?: 0L,
                 messages = smsFor(existing)
+            )
+            // The user's assistant may know something newer than the carrier
+            // (the local courier's "waiting at the pickup point" while the
+            // carrier still shows customs). Computed again on every refresh
+            // from the same inputs, so a refresh without new carrier events
+            // changes nothing and notifies nobody.
+            val status = AssistantPackages.shownStatus(
+                carrierStatus = carrierStatus,
+                carrierLatestMs = tracking.events.maxOfOrNull { it.time } ?: 0L,
+                assistantEvents = assistantEventsOf(existing)
             )
             val statusChanged = existing.status != status.name
             // Once Cainiao reports DELIVERED, automatically promote the
             // package to "received" so it leaves the active list — saves
             // the user from manually flipping the toggle on every parcel.
-            val nowDelivered = status == PackageStatus.DELIVERED
+            // Only the carrier's own word counts: "delivered" from the
+            // assistant never marks a package as received.
+            val nowDelivered = carrierStatus == PackageStatus.DELIVERED
             val updated = existing.copy(
                 status = status.name,
+                carrierStatus = carrierStatus.name,
                 statusDescription = tracking.statusDescription,
                 lastEventDescription = firstEvent?.description.orEmpty(),
                 lastEventTime = firstEvent?.time ?: existing.lastEventTime,
@@ -359,7 +430,15 @@ class PackageRepositoryImpl @Inject constructor(
             )
             dao.update(updated)
             existing.id to statusChanged
-        }
+        }.also { changes.notifyChanged() }
+    }
+
+    private fun assistantEventsOf(entity: PackageEntity): List<TrackingEvent> = try {
+        entity.assistantEventsJson
+            ?.let { gson.fromJson<List<TrackingEvent>>(it, object : TypeToken<List<TrackingEvent>>() {}.type) }
+            ?: emptyList()
+    } catch (_: Exception) {
+        emptyList()
     }
 
     /** Cached SMS mentioning this package's tracking number or its local-courier one. */
@@ -389,6 +468,7 @@ class PackageRepositoryImpl @Inject constructor(
             cache[pkg.id]?.let { cache[pkg.id] = it.copy(status = resolved) }
             changed += pkg.id
         }
+        if (changed.isNotEmpty()) changes.notifyChanged()
         return changed
     }
 
@@ -403,6 +483,11 @@ class PackageRepositoryImpl @Inject constructor(
         val eventsType = object : TypeToken<List<TrackingEvent>>() {}.type
         val events: List<TrackingEvent> = try {
             gson.fromJson(eventsJson, eventsType) ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val assistantEvents: List<TrackingEvent> = try {
+            assistantEventsJson?.let { gson.fromJson<List<TrackingEvent>>(it, eventsType) } ?: emptyList()
         } catch (_: Exception) {
             emptyList()
         }
@@ -433,7 +518,7 @@ class PackageRepositoryImpl @Inject constructor(
             photoUri = photoUri,
             status = status,
             statusDescription = statusDescription,
-            lastEvent = events.firstOrNull(),
+            lastEvent = (events + assistantEvents).maxByOrNull { it.time } ?: events.firstOrNull(),
             events = events,
             lastUpdated = lastUpdated,
             isReceived = isReceived,
@@ -453,7 +538,11 @@ class PackageRepositoryImpl @Inject constructor(
             priceAmount = priceAmount,
             priceCurrency = priceCurrency,
             storeName = storeName,
-            aliUrl = aliUrl
+            aliUrl = aliUrl,
+            assistantEvents = assistantEvents,
+            orderNumber = orderNumber,
+            carrierStatus = carrierStatus?.let { name -> PackageStatus.entries.firstOrNull { it.name == name } },
+            assistantPhotoUri = assistantPhotoUri
         )
     }
 
@@ -488,6 +577,10 @@ class PackageRepositoryImpl @Inject constructor(
         priceAmount = priceAmount,
         priceCurrency = priceCurrency,
         storeName = storeName,
-        aliUrl = aliUrl
+        aliUrl = aliUrl,
+        assistantEventsJson = assistantEvents.takeIf { it.isNotEmpty() }?.let { gson.toJson(it) },
+        orderNumber = orderNumber,
+        carrierStatus = carrierStatus?.name,
+        assistantPhotoUri = assistantPhotoUri
     )
 }

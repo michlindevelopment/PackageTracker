@@ -52,6 +52,16 @@ const val ALI_ORDER_PREFIX = "ali:"
  */
 const val ALI_EDITED_ORDER_PREFIX = "ali-edited:"
 
+/**
+ * externalOrderId prefix of a package the user's assistant added:
+ * "assistant:<source key>". Nothing that looks for "ali:" matches it, so the
+ * AliExpress import and Full Sync leave these packages alone.
+ */
+const val ASSISTANT_ORDER_PREFIX = "assistant:"
+
+/** actionCode of a [TrackingEvent] reported by the assistant, not by the carrier. */
+const val ASSISTANT_EVENT_CODE = "ASSISTANT"
+
 /** [REMOVED]: the order was cancelled on AliExpress and its package deleted. */
 enum class ImportResult { ADDED, UPGRADED, SKIPPED, FAILED, REMOVED }
 

@@ -6,13 +6,19 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [PackageEntity::class, TrackingSmsEntity::class],
-    version = 11,
-    exportSchema = false
+    entities = [
+        PackageEntity::class,
+        TrackingSmsEntity::class,
+        AssistantActivityEntity::class,
+        AssistantSourceKeyEntity::class
+    ],
+    version = 13,
+    exportSchema = true
 )
 abstract class PackageDatabase : RoomDatabase() {
     abstract fun packageDao(): PackageDao
     abstract fun trackingSmsDao(): TrackingSmsDao
+    abstract fun assistantDao(): AssistantDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -78,6 +84,21 @@ abstract class PackageDatabase : RoomDatabase() {
         val MIGRATION_10_11 = object : Migration(10, 11) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE packages ADD COLUMN aliUrl TEXT")
+            }
+        }
+
+        // Packages from the user's assistant. The statements live in
+        // Migration11To12 so a plain unit test can run them.
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                Migration11To12.STATEMENTS.forEach(db::execSQL)
+            }
+        }
+
+        // Pictures from the assistant, and the carrier's own status.
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                Migration12To13.STATEMENTS.forEach(db::execSQL)
             }
         }
 

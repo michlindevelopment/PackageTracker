@@ -1,11 +1,13 @@
 package com.michlind.packagetracker.di
 
 import com.google.gson.Gson
+import com.michlind.packagetracker.data.db.AssistantDao
 import com.michlind.packagetracker.data.api.CainiaoApiService
 import com.michlind.packagetracker.data.db.PackageDao
 import com.michlind.packagetracker.data.db.TrackingSmsDao
 import com.michlind.packagetracker.data.preferences.MockTrackingPreferenceRepository
 import com.michlind.packagetracker.data.repository.PackageRepositoryImpl
+import com.michlind.packagetracker.domain.cloudsync.PackageChangeNotifier
 import com.michlind.packagetracker.domain.repository.PackageRepository
 import dagger.Module
 import dagger.Provides
@@ -24,6 +26,8 @@ object AppModule {
         smsDao: TrackingSmsDao,
         api: CainiaoApiService,
         gson: Gson,
-        mockPrefs: MockTrackingPreferenceRepository
-    ): PackageRepository = PackageRepositoryImpl(dao, smsDao, api, gson, mockPrefs)
+        mockPrefs: MockTrackingPreferenceRepository,
+        changes: PackageChangeNotifier,
+        assistantDao: AssistantDao
+    ): PackageRepository = PackageRepositoryImpl(dao, smsDao, api, gson, mockPrefs, changes, assistantDao)
 }

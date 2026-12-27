@@ -1,0 +1,18 @@
+{
+  "fields": {
+    "type": {"stringValue": "add_package"},
+    "request_id": {"stringValue": "3f2b8c1e-7a4d-4e9b-a1c6-5d0e9f8b7a62"},
+    "name": {"stringValue": "Wireless headphones"},
+    "source_key": {"stringValue": "exampleshop:112-3456789"},
+    "order_id": {"stringValue": "112-3456789"},
+    "store": {"stringValue": "Example Shop"},
+    "courier": {"stringValue": "Example Post"},
+    "tracking": {"stringValue": "LX123456789DE"},
+    "package_status": {"stringValue": "IN_TRANSIT"},
+    "event_text": {"stringValue": "The shop handed the parcel to the courier"},
+    "event_at": {"timestampValue": "2026-01-01T09:30:00Z"},
+    "eta": {"timestampValue": "2026-01-08T00:00:00Z"},
+    "status": {"stringValue": "pending"},
+    "created_at": {"timestampValue": "2026-01-01T12:00:00Z"}
+  }
+}

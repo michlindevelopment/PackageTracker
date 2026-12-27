@@ -28,10 +28,28 @@ interface PackageRepository {
      */
     fun peekById(id: Long): TrackedPackage?
     suspend fun getNonReceivedPackages(): List<TrackedPackage>
+
+    /**
+     * Every package that is not received, plus the ones received at or after
+     * [receivedSince] (epoch ms). Feeds the Cloud sync snapshot.
+     */
+    suspend fun getPackagesForSnapshot(receivedSince: Long): List<TrackedPackage>
+    /** Every package, received ones included. */
+    suspend fun getAllPackages(): List<TrackedPackage>
     suspend fun getPackagesEligibleForRefresh(): List<TrackedPackage>
     suspend fun addPackage(pkg: TrackedPackage): Long
     suspend fun updatePackage(pkg: TrackedPackage)
     suspend fun deletePackage(id: Long)
+
+    /**
+     * Makes [uri] the photo of a package, as supplied by the user's
+     * assistant. Only where the package has no photo, or its photo also came
+     * from the assistant. Returns false when the photo was left alone.
+     */
+    suspend fun setAssistantPhoto(id: Long, uri: String): Boolean
+
+    /** Undo of [setAssistantPhoto], only while [current] is still the photo. */
+    suspend fun restoreAssistantPhoto(id: Long, current: String, previous: String?): Boolean
     suspend fun markAsReceived(id: Long, isReceived: Boolean)
 
     /**
@@ -95,6 +113,19 @@ interface PackageRepository {
      * Processing tab without them means the order was cancelled.
      */
     suspend fun getAliNotYetSentPackages(): List<TrackedPackage>
+
+    /** Packages the user's assistant added, received ones included. */
+    suspend fun getAssistantPackages(): List<TrackedPackage>
+
+    /**
+     * The assistant-added package [packageId] has become an AliExpress order
+     * (the caller already saved it as one). Its "add" can no longer be undone,
+     * since Undo would delete an imported order. With [absorbedId], that other
+     * assistant-added package was the same parcel: it is deleted, and its
+     * history and its source key now point at [packageId], so the assistant
+     * still cannot add the parcel again.
+     */
+    suspend fun assistantPackageBecameAliOrder(packageId: Long, absorbedId: Long? = null)
 
     /**
      * IDs of non-received packages whose tracking number is blank. Used to

@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.michlind.packagetracker.MainActivity
 import com.michlind.packagetracker.R
+import com.michlind.packagetracker.data.cloudsync.CloudSyncUndoReceiver
 
 object NotificationUtils {
 
@@ -105,6 +106,114 @@ object NotificationUtils {
         } catch (e: Exception) {
             Log.e(TAG, "Exception posting notification id=$packageId", e)
         }
+    }
+
+    const val EXTRA_OPEN_ASSISTANT = "open_assistant"
+
+    /** Notification id used for the change recorded as assistant activity [activityId]. */
+    fun assistantActivityNotificationId(activityId: Long): Int = "assistant-activity:$activityId".hashCode()
+
+    private val assistantSummaryNotificationId = "assistant-summary".hashCode()
+
+    private fun mayNotify(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Tells the user about one thing the assistant did through Cloud sync,
+     * with an Undo action (see CloudSyncUndoReceiver). Posted whether or not
+     * status-update notifications are on: a change made from outside should
+     * never be silent. Tapping it opens [packageId], or the Personal
+     * Assistant page when there is none.
+     */
+    fun sendAssistantChangeNotification(
+        context: Context,
+        activityId: Long,
+        packageId: Long?,
+        title: String,
+        text: String
+    ) {
+        if (!mayNotify(context)) {
+            Log.w(TAG, "permission missing — dropping assistant change notification")
+            return
+        }
+        val notificationId = assistantActivityNotificationId(activityId)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (packageId != null) putExtra("package_id", packageId) else putExtra(EXTRA_OPEN_ASSISTANT, true)
+        }
+        val openPending = PendingIntent.getActivity(
+            context,
+            notificationId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val undoIntent = Intent(context, CloudSyncUndoReceiver::class.java).apply {
+            action = CloudSyncUndoReceiver.ACTION_UNDO
+            putExtra(CloudSyncUndoReceiver.EXTRA_ACTIVITY_ID, activityId)
+        }
+        val undoPending = PendingIntent.getBroadcast(
+            context,
+            notificationId,
+            undoIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_empty_transit)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(openPending)
+            .setAutoCancel(true)
+            .addAction(0, "Undo", undoPending)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
+        } catch (e: Exception) {
+            Log.e(TAG, "Exception posting assistant change notification", e)
+        }
+    }
+
+    /**
+     * One notification for several things the assistant did, or for requests
+     * that wait for approval. Opens the Personal Assistant page, where each
+     * entry has its own Undo or Approve.
+     */
+    fun sendAssistantSummaryNotification(context: Context, title: String, text: String) {
+        if (!mayNotify(context)) {
+            Log.w(TAG, "permission missing — dropping assistant summary notification")
+            return
+        }
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_ASSISTANT, true)
+        }
+        val openPending = PendingIntent.getActivity(
+            context,
+            assistantSummaryNotificationId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_empty_transit)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(openPending)
+            .setAutoCancel(true)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(assistantSummaryNotificationId, notification)
+        } catch (e: Exception) {
+            Log.e(TAG, "Exception posting assistant summary notification", e)
+        }
+    }
+
+    fun cancelAssistantChangeNotification(context: Context, activityId: Long) {
+        NotificationManagerCompat.from(context).cancel(assistantActivityNotificationId(activityId))
     }
 
     // Decode a stored package image (file:// URI from RemoteImageDownloader,

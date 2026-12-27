@@ -12,5 +12,10 @@ data class TrackingEvent(
     // the event has no group association on the carrier side; the UI then
     // falls back to the legacy circle.
     val groupCurrentIconUrl: String? = null,
-    val groupHistoryIconUrl: String? = null
+    val groupHistoryIconUrl: String? = null,
+    // Only on a line the user's assistant reported: the PackageStatus name it
+    // gave with it (null when it gave none), and whether it also said when
+    // that happened (false: the time is when the phone received the report).
+    val reportedStatus: String? = null,
+    val reportedTimeKnown: Boolean = false
 )
