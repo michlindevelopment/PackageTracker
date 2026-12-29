@@ -94,7 +94,7 @@ data class PackageGroup(
     // A package the user's assistant added is placed by its simple stage, so
     // every "On the way" one sorts together whatever status was stored.
     val stage: Int
-        get() = packages.firstOrNull { it.status == status }
+        get() = packages.firstOrNull { it.shownStatus == status }
             ?.let { com.michlind.packagetracker.domain.cloudsync.AssistantStages.sortStep(it) }
             ?: status.stepIndex.takeIf { it >= 0 }
             ?: (progress * 6f).toInt()
@@ -137,7 +137,7 @@ private fun List<TrackedPackage>.toUnsortedGroups(): List<PackageGroup> =
             PackageGroup(
                 trackingNumber = tn,
                 packages = sorted,
-                status = sorted.maxByOrNull { it.status.stepIndex.coerceAtLeast(0) }?.status
+                status = sorted.maxByOrNull { it.shownStatus.stepIndex.coerceAtLeast(0) }?.shownStatus
                     ?: PackageStatus.UNKNOWN,
                 lastUpdated = sorted.maxOf { it.lastUpdated }
             )
@@ -734,10 +734,8 @@ class HomeViewModel @Inject constructor(
             _isRefreshing.value = true
             try {
                 // Phase 1 — refresh the carrier-side state for everything
-                // that could still see new events. Active packages plus any
-                // in the Received column that the user marked early (status
-                // hasn't reached DELIVERED yet, so Cainiao may still have
-                // updates). Only syncStatus() runs this; the fetch flows
+                // that could still see new events: active packages, never the
+                // ones in Received. Only syncStatus() runs this; the fetch flows
                 // skip it because their interesting work is the AliExpress
                 // pull plus a targeted post-import refresh.
                 if (runStatusSync) {
@@ -753,8 +751,7 @@ class HomeViewModel @Inject constructor(
                     // start the StateFlows are still emitting their initial
                     // empty list at the moment ProcessLifecycle ON_START
                     // fires, which would silently make syncStatus a no-op.
-                    // getPackagesEligibleForRefresh covers both active and
-                    // marked-received-but-not-yet-DELIVERED rows.
+                    // getPackagesEligibleForRefresh leaves out received rows.
                     //
                     // Refresh in the same order packages appear on screen:
                     // group by tracking number and sort by the user's current

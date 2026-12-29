@@ -528,7 +528,10 @@ private fun DetailContent(
                 }
                 // With the simple stages, the stored description is only the
                 // carrier wording of the same status ("In Transit"): skip it.
+                // Moved to Received by hand: the carrier's "In transit" would
+                // contradict the "Delivered" above it.
                 if (pkg.statusDescription.isNotBlank() &&
+                    pkg.shownStatus == pkg.status &&
                     !(simpleStages && pkg.statusDescription == pkg.status.displayName)
                 ) {
                     Text(
@@ -667,7 +670,7 @@ private fun DetailContent(
                 }
 
                 ProgressStepper(
-                    currentStatus = pkg.status,
+                    currentStatus = pkg.shownStatus,
                     assistantSteps = if (AssistantStages.applies(pkg)) AssistantStages.steps(pkg) else null,
                     onSecretTap = onShowRawResponse,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)

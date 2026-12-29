@@ -68,4 +68,11 @@ class TrackedPackageTest {
         assertNull(pkg(externalOrderId = "manual:5").aliLink)
         assertNull(pkg(externalOrderId = "ali:").aliLink)
     }
+
+    @Test
+    fun receivedPackageShowsDeliveredAndGetsItsStatusBackWhenMovedOut() {
+        val received = pkg().copy(isReceived = true)
+        assertEquals(PackageStatus.DELIVERED, received.shownStatus)
+        assertEquals(PackageStatus.IN_TRANSIT, received.copy(isReceived = false).shownStatus)
+    }
 }

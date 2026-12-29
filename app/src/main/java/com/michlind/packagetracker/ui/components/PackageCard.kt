@@ -184,7 +184,7 @@ fun PackageCard(
                                 .padding(end = 8.dp)
                         )
                     } else Spacer(Modifier.width(0.dp))
-                    StatusBadge(status = pkg.status, isRefreshing = isRefreshing, look = statusLook)
+                    StatusBadge(status = pkg.shownStatus, isRefreshing = isRefreshing, look = statusLook)
                 }
             }
         }

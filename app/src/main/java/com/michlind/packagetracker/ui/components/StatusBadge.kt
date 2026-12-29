@@ -177,8 +177,8 @@ data class StatusLook(val label: String, val color: Color, val icon: ImageVector
  * carrier has events for it; every other package uses its status as is.
  */
 fun TrackedPackage.statusLook(): StatusLook {
-    val (color, icon) = status.colorAndIcon()
-    if (!AssistantStages.applies(this)) return StatusLook(status.displayName, color, icon)
+    val (color, icon) = shownStatus.colorAndIcon()
+    if (!AssistantStages.applies(this)) return StatusLook(shownStatus.displayName, color, icon)
     val label = AssistantStages.label(this)
     return when {
         AssistantStages.isProblem(this) -> StatusLook(label, color, icon)

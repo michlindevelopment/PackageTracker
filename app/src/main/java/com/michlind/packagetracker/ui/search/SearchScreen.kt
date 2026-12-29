@@ -208,7 +208,7 @@ private fun SearchResultRow(
             }
         }
         Spacer(Modifier.width(12.dp))
-        val (statusColor, statusIcon) = pkg.status.colorAndIcon()
+        val (statusColor, statusIcon) = pkg.shownStatus.colorAndIcon()
         Icon(
             imageVector = statusIcon,
             contentDescription = null,

@@ -910,7 +910,7 @@ fun PackageGroupCard(
     // sub-items below with just image + title (status is same across the group).
     val first = group.packages.first()
     // The package the group's status comes from decides the wording.
-    val statusLook = (group.packages.firstOrNull { it.status == group.status } ?: first).statusLook()
+    val statusLook = (group.packages.firstOrNull { it.shownStatus == group.status } ?: first).statusLook()
     val statusColor = statusLook.color
     val gradient = Brush.linearGradient(
         colors = listOf(

@@ -238,8 +238,10 @@ class PackageRepositoryImpl @Inject constructor(
 
     override suspend fun refreshPackage(id: Long): Result<Boolean> {
         val existing = dao.getById(id) ?: return Result.failure(Exception("Package not found"))
-        return refreshTrackingNumber(existing.trackingNumber).map { changes ->
-            changes[id] ?: false
+        val trackingNumber = existing.trackingNumber
+        if (trackingNumber.isBlank()) return Result.failure(Exception("No tracking number yet"))
+        return trackPackage(trackingNumber).map { tracking ->
+            applyTracking(trackingNumber, tracking, requestedId = id)[id] ?: false
         }
     }
 
@@ -359,15 +361,22 @@ class PackageRepositoryImpl @Inject constructor(
         return byNumber
     }
 
-    /** Writes [tracking] to every row under [trackingNumber]; id → status changed. */
+    /**
+     * Writes [tracking] to the rows under [trackingNumber]; id → status changed.
+     * Received packages no longer update, so they are skipped even when an
+     * order that shares their number is still on its way. The exception is
+     * [requestedId], a package that was asked about by itself.
+     */
     private suspend fun applyTracking(
         trackingNumber: String,
-        tracking: TrackingResult
+        tracking: TrackingResult,
+        requestedId: Long? = null
     ): Map<Long, Boolean> {
         // Read the rows AFTER the network call. The call takes seconds, and
         // writing back a copy read before it would silently undo anything
         // the user did meanwhile (mark received, rename, attach a photo).
         val existingRows = dao.getByTrackingNumber(trackingNumber)
+            .filter { !it.isReceived || it.id == requestedId }
         val now = System.currentTimeMillis()
         val eventsJson = gson.toJson(tracking.events)
         val firstEvent = tracking.events.firstOrNull()
@@ -456,7 +465,6 @@ class PackageRepositoryImpl @Inject constructor(
     override suspend fun applySmsPickupStatus(): Set<Long> {
         val changed = mutableSetOf<Long>()
         for (pkg in dao.getPackagesEligibleForRefresh()) {
-            if (pkg.isReceived) continue
             val current = runCatching { PackageStatus.valueOf(pkg.status) }.getOrNull() ?: continue
             val resolved = PickupSms.resolve(current, pkg.lastEventTime, smsFor(pkg))
             if (resolved == current) continue

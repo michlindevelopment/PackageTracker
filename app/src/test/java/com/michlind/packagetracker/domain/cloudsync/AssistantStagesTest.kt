@@ -269,4 +269,16 @@ class AssistantStagesTest {
         assertEquals(6, step(PackageStatus.DELIVERED))
         assertNull(AssistantStages.sortStep(pkg(PackageStatus.ORDER_PLACED)))
     }
+
+    @Test
+    fun `a package moved to received by hand shows delivered`() {
+        for (status in PackageStatus.entries) {
+            val p = pkg(status, listOf(line(1, status))).copy(isReceived = true)
+            assertEquals("Delivered", AssistantStages.statusLabel(p))
+            assertEquals(AssistantStage.DELIVERED, AssistantStages.currentStage(p))
+            assertFalse(AssistantStages.isProblem(p))
+        }
+        // The carrier wording too.
+        assertEquals("Delivered", AssistantStages.statusLabel(pkg(PackageStatus.IN_TRANSIT, fromAssistant = false).copy(isReceived = true)))
+    }
 }

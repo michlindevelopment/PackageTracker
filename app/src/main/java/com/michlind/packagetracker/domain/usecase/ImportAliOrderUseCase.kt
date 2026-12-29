@@ -296,7 +296,18 @@ class ImportAliOrderUseCase @Inject constructor(
                     // same shipment). Then this order arrived with it.
                     if (shouldUpdateTn && !updated.isReceived) {
                         receivedParcelTime(tn, excludeId = existing.id)?.let { at ->
-                            updated = updated.copy(isReceived = true, receivedAt = at)
+                            // Received packages are not looked up, so take the
+                            // parcel's history from the order that has it.
+                            val parcel = repository.getPackagesByTrackingNumber(tn)
+                                .filter { it.id != existing.id }
+                                .maxByOrNull { it.events.size }
+                            updated = updated.copy(
+                                isReceived = true,
+                                receivedAt = at,
+                                lastEvent = parcel?.lastEvent ?: updated.lastEvent,
+                                events = parcel?.events ?: updated.events,
+                                daysInTransit = parcel?.daysInTransit ?: updated.daysInTransit
+                            )
                             reasons += "parcel already received"
                         }
                     }

@@ -20,7 +20,8 @@ object RefreshIndicator {
         refreshingTrackingNumbers: Set<String>,
         syncingUntracked: Boolean
     ): Boolean =
-        (trackingNumber.isNotBlank() && trackingNumber in refreshingTrackingNumbers) ||
+        (trackingNumber.isNotBlank() && trackingNumber in refreshingTrackingNumbers &&
+            packages.any { !it.isReceived }) ||
             (syncingUntracked && packages.any(::takesPartWithoutNumber))
 
     private fun takesPartWithoutNumber(pkg: TrackedPackage): Boolean =

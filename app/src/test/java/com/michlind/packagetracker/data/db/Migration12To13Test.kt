@@ -184,4 +184,15 @@ class Migration12To13Test {
         assertEquals("file:///p/ali_images/mine.jpg", photo(db, 1)[0])
         db.close()
     }
+
+    @Test
+    fun `received packages are not looked up`() {
+        val db = migrated()
+        db.createStatement().use { it.execute("UPDATE packages SET isReceived = 1 WHERE id = 2") }
+        assertEquals(listOf("3"), rows(db, RefreshSql.ELIGIBLE).map { it[0] })
+        // Moved out of Received again: updates resume.
+        db.createStatement().use { it.execute("UPDATE packages SET isReceived = 0 WHERE id = 2") }
+        assertEquals(listOf("2", "3"), rows(db, RefreshSql.ELIGIBLE).map { it[0] })
+        db.close()
+    }
 }

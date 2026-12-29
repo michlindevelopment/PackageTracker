@@ -75,6 +75,14 @@ data class TrackedPackage(
         else (events + assistantEvents).sortedByDescending { it.time }
 
 
+    /**
+     * The status to show. A package in Received is with the user, whatever the
+     * carrier last said, so it reads as delivered. [status] keeps the real one,
+     * which comes back if the package is moved out of Received again.
+     */
+    val shownStatus: PackageStatus
+        get() = if (isReceived) PackageStatus.DELIVERED else status
+
     val isMultiItem: Boolean get() = itemCount > 1
 
     // Where "Open in AliExpress" goes: the product page when we know it, else

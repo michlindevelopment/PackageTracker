@@ -68,7 +68,7 @@ object AssistantStages {
         PackageStatus.UNKNOWN -> null
     }
 
-    fun isProblem(pkg: TrackedPackage): Boolean = pkg.status == PackageStatus.EXCEPTION
+    fun isProblem(pkg: TrackedPackage): Boolean = pkg.shownStatus == PackageStatus.EXCEPTION
 
     /**
      * The step the package is on now. Null for "Problem" and for "No status
@@ -77,7 +77,7 @@ object AssistantStages {
      * it was stored by a version that did not keep the status with each report.
      */
     fun currentStage(pkg: TrackedPackage): AssistantStage? {
-        val stage = stageOf(pkg.status) ?: return null
+        val stage = stageOf(pkg.shownStatus) ?: return null
         if (stage == AssistantStage.ORDERED && reports(pkg).isEmpty()) return null
         return stage
     }
@@ -89,14 +89,14 @@ object AssistantStages {
             null -> LABEL_NO_STATUS
             AssistantStage.ORDERED -> LABEL_ORDERED
             AssistantStage.ON_THE_WAY -> LABEL_ON_THE_WAY
-            AssistantStage.DELIVERY -> deliveryLabel(pkg.status)
+            AssistantStage.DELIVERY -> deliveryLabel(pkg.shownStatus)
             AssistantStage.DELIVERED -> LABEL_DELIVERED
         }
     }
 
     /** The status text of any package: the simple one when [applies], else the carrier's. */
     fun statusLabel(pkg: TrackedPackage): String =
-        if (applies(pkg)) label(pkg) else pkg.status.displayName
+        if (applies(pkg)) label(pkg) else pkg.shownStatus.displayName
 
     /**
      * Place of the package in the home list's "closest to delivery" order, on
@@ -138,7 +138,7 @@ object AssistantStages {
                     AssistantStage.ORDERED -> LABEL_ORDERED
                     AssistantStage.ON_THE_WAY -> LABEL_ON_THE_WAY
                     AssistantStage.DELIVERY -> when (state) {
-                        StepState.CURRENT -> deliveryLabel(pkg.status)
+                        StepState.CURRENT -> deliveryLabel(pkg.shownStatus)
                         // Newest report of the shared step says which of the two it was.
                         StepState.REPORTED -> reports
                             .filter { stageOf(it.status) == stage }

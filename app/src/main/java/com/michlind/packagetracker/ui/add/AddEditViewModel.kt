@@ -199,7 +199,10 @@ class AddEditViewModel @Inject constructor(
 
             // Auto-fetch tracking data after save whenever a tracking number is present
             // and no fresh result was already attached via the manual "Track" button.
-            if (hasTrackingNumber && result == null) {
+            // A received package no longer updates, so renaming one looks nothing
+            // up; only a newly typed number does.
+            val stopped = existing?.isReceived == true && tn == existing.trackingNumber
+            if (hasTrackingNumber && result == null && !stopped) {
                 repository.refreshPackage(savedId)
             }
 

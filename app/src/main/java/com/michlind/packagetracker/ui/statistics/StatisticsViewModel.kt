@@ -117,7 +117,7 @@ class StatisticsViewModel @Inject constructor(
         val all = inProgress + received
 
         val statusCounts = all
-            .groupingBy { it.status }
+            .groupingBy { it.shownStatus }
             .eachCount()
             .toList()
             .sortedByDescending { it.second }
