@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.michlind.packagetracker.domain.model.TrackedPackage
+import com.michlind.packagetracker.domain.model.mark
 
 /**
  * The photo area of a package, filling whatever box the caller sized and
@@ -36,8 +37,8 @@ import com.michlind.packagetracker.domain.model.TrackedPackage
  *    several items but only one image is available,
  *  - the package icon when there is no photo at all.
  *
- * With [assistantMarkSize] set, a package the assistant added also gets the
- * [AssistantMark] in the bottom-right corner (lists pass it, the detail
+ * With [markSize] set, the package also gets its [PackageMarkBadge] (the shop's
+ * icon, or the robot) in the bottom-right corner (lists pass it, the detail
  * header does not). The mosaic's "+N" tile then moves to the bottom-left.
  */
 @Composable
@@ -47,16 +48,16 @@ fun PackagePhoto(
     placeholderSize: Dp,
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
-    assistantMarkSize: Dp? = null
+    markSize: Dp? = null
 ) {
-    val markSize = assistantMarkSize?.takeIf { pkg.isFromAssistant }
+    val mark = pkg.mark.takeIf { markSize != null && LocalShowPackageMarks.current }
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val itemUris = pkg.itemPhotoUris
         when {
             pkg.isMultiItem && itemUris.size > 1 -> PhotoMosaic(
                 uris = itemUris,
                 totalItems = pkg.itemCount,
-                overflowAtBottomStart = markSize != null
+                overflowAtBottomStart = mark != null
             )
 
             pkg.photoUri != null -> {
@@ -93,8 +94,9 @@ fun PackagePhoto(
                 modifier = Modifier.size(placeholderSize)
             )
         }
-        if (markSize != null) {
-            AssistantMark(
+        if (mark != null && markSize != null) {
+            PackageMarkBadge(
+                mark = mark,
                 size = markSize,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)

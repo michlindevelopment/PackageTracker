@@ -261,7 +261,8 @@ the owner never has to paste an updated prompt after flipping a switch.
 
 Sections: a self-check (one host, `firestore.googleapis.com`, no sign-in; if
 the assistant cannot call it, it must say so and stop, and not invent data);
-the key (ask the owner for it, keep it in secret storage, it is one path
+the key (ask the owner for it only when there is none yet: a pasted newer
+prompt is an update and the old key stays; keep it in secret storage, it is one path
 segment of every address, never show or log an address that holds it, and the
 database's answers repeat it in their `name` field, so never show a raw
 answer); reading the link document and how Firestore's typed values look; the
@@ -385,7 +386,7 @@ is no `created_by`: the sender is whoever holds the key.
 | `name` | required | 1 to 120 characters |
 | `source_key` | required | 3 to 120 characters; the assistant's own stable id for the parcel, e.g. `exampleshop:112-3456789` |
 | `tracking`, `local_tracking` | optional | 6 to 40 letters, digits, dashes |
-| `order_id`, `store`, `courier` | optional | up to 60 characters |
+| `order_id`, `store`, `courier` | optional | up to 60 characters; a `store` the app knows (`domain/model/Store.kt`) shows that shop's icon |
 | `package_status` | optional | `ORDER_PLACED`, `SHIPPED`, `IN_TRANSIT`, `CUSTOMS`, `ARRIVING`, `OUT_FOR_DELIVERY`, `AWAITING_PICKUP`, `DELIVERED`, `EXCEPTION` |
 | `event_text` | optional | up to 200 characters |
 | `event_at`, `eta` | optional | timestamps |

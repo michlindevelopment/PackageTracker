@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -22,8 +23,10 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.rememberMultiplePermissionsState
+import com.michlind.packagetracker.data.preferences.CloudSyncPreferenceRepository
 import com.michlind.packagetracker.data.preferences.ThemePreferenceRepository
 import com.michlind.packagetracker.domain.model.ThemePreference
+import com.michlind.packagetracker.ui.components.LocalShowPackageMarks
 import com.michlind.packagetracker.ui.navigation.AppNavigation
 import com.michlind.packagetracker.ui.theme.PackageTrackerTheme
 import com.michlind.packagetracker.util.NotificationUtils
@@ -54,6 +57,7 @@ import javax.inject.Inject
 class MainActivity : ComponentActivity() {
 
     @Inject lateinit var themeRepo: ThemePreferenceRepository
+    @Inject lateinit var cloudSyncPrefs: CloudSyncPreferenceRepository
 
     @OptIn(ExperimentalPermissionsApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,11 +113,14 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    AppNavigation(
-                        startPackageId = startPackageId,
-                        openAssistant = openAssistant,
-                        sharedImageUri = sharedImageUri
-                    )
+                    val assistantConnected by cloudSyncPrefs.assistantConnected.collectAsStateWithLifecycle()
+                    CompositionLocalProvider(LocalShowPackageMarks provides assistantConnected) {
+                        AppNavigation(
+                            startPackageId = startPackageId,
+                            openAssistant = openAssistant,
+                            sharedImageUri = sharedImageUri
+                        )
+                    }
                 }
             }
         }

@@ -111,7 +111,7 @@ fun PackageCard(
                     placeholderTint = statusColor.copy(alpha = 0.7f),
                     placeholderSize = 38.dp,
                     contentDescription = "Package photo",
-                    assistantMarkSize = 22.dp
+                    markSize = 22.dp
                 )
             }
 

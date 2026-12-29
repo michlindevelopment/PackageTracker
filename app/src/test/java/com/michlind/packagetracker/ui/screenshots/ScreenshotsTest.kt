@@ -69,6 +69,28 @@ class ScreenshotsTest {
         System.setProperty("roborazzi.test.record", "true")
     }
 
+    /** One card for each shop with an icon, and one for a shop without. */
+    @Composable
+    private fun StoreCards(stores: List<String>) = Column(Modifier.padding(12.dp)) {
+        stores.forEachIndexed { i, store ->
+            PackageCard(
+                samplePackage(id = 100L + i, name = store, photoUri = "file:///light.jpg")
+                    .copy(externalOrderId = "assistant:order:$i", storeName = store),
+                onClick = {}, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            )
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    fun storeBadges() {
+        val names = com.michlind.packagetracker.domain.model.Store.entries.map { it.displayName } + "Example Shop"
+        names.chunked(8).forEachIndexed { page, stores ->
+            shoot("stores-light-$page", dark = false) { StoreCards(stores) }
+            shoot("stores-dark-$page", dark = true) { StoreCards(stores) }
+        }
+    }
+
     private val noActions = OnboardingActions(onClose = {}, onBack = {}, onPrimary = {}, onManage = {})
 
     private fun ui(step: AssistantSetupStep) = OnboardingUi(

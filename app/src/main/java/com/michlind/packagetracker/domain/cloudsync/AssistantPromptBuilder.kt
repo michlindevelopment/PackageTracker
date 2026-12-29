@@ -1,6 +1,7 @@
 package com.michlind.packagetracker.domain.cloudsync
 
 import com.michlind.packagetracker.domain.model.PackageStatus
+import com.michlind.packagetracker.domain.model.Store
 
 /**
  * Writes the instructions the owner pastes to their own AI assistant, so the
@@ -49,6 +50,8 @@ object AssistantPromptBuilder {
 # Package tracking access
 
 I use a package tracking app on my phone. It uploads a short summary of my packages to a private cloud database, and I am giving you one key that opens only my packages, so you can answer my questions about them and, where I allow it, send requests to my phone. These instructions are everything you need. Keep them for later conversations.
+
+If you already have an earlier version of these instructions, this is only an update: use this version instead of the old one, and keep the key you already have. Do not ask me for the key again, and do not add my packages a second time.
 """
 
     private fun selfCheck() = """
@@ -64,9 +67,9 @@ There is no sign-in, no token and no Authorization header. If you cannot make su
     private fun key(link: String) = """
 ## 2. The key
 
-This text deliberately does not contain the key. Ask me for it. It is one value of 43 characters (letters, digits, "-" and "_").
+This text deliberately does not contain the key. If you already have the key from an earlier version of these instructions, it is still the right one: keep using it and do not ask me for it. Ask me for the key only if you do not have one, or if reading fails in the way section 3 describes for a key that no longer exists. It is one value of 43 characters (letters, digits, "-" and "_").
 
-If you have a secret storage (a secure or secret settings field), ask me to put it there and tell me where that is. Do not ask me to paste it into a normal chat message if you have such a place.
+When you need the key from me and have a secret storage (a secure or secret settings field), ask me to put it there and tell me where that is. Do not ask me to paste it into a normal chat message if you have such a place.
 
 The key is part of the address, as one path segment. Everywhere below, $KEY_PLACEHOLDER stands for it:
 
@@ -212,7 +215,8 @@ ${addPackageBody()}
 
 - `name` (required): what was ordered, 1 to 120 characters, plain text, no links
 - `source_key` (required): an ID you make up for this parcel and use for it forever, 3 to 120 characters, for example the shop and its order number: `exampleshop:112-3456789`. The same parcel must always get the same key. The phone refuses a key it has seen before, also after I received or deleted that package, so nothing is added twice.
-- `order_id`, `store`, `courier`: optional, up to 60 characters each
+- `order_id`, `courier`: optional, up to 60 characters each
+- `store`: the shop it was bought from, up to 60 characters. My app has its own icon for these shops, and shows it when the name is written exactly like this: ${Store.entries.joinToString(", ") { it.displayName }}. For any other shop, send its real name; never pick one from this list that is not the shop. The courier is not the shop.
 - `tracking`, `local_tracking`: optional tracking numbers, 6 to 40 characters, only letters, digits and "-"
 - `package_status`: optional, one of the values listed below
 - `event_text`: optional, the latest update in a few words, up to 200 characters, no links; `event_at`: when that happened

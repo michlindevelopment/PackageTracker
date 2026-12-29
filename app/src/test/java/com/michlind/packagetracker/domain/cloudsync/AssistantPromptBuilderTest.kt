@@ -162,8 +162,8 @@ class AssistantPromptBuilderTest {
     }
 
     @Test
-    fun `names no product`() {
-        val text = prompt().lowercase()
+    fun `names no product, and shops only in the list of those with an icon`() {
+        val text = prompt().lines().filterNot { it.startsWith("- `store`") }.joinToString("\n").lowercase()
         for (word in listOf("muse", "claude", "chatgpt", "gemini", "alitrack", "aliexpress app", "gmail", "outlook", "amazon")) {
             assertFalse(word, text.contains(word))
         }
@@ -307,5 +307,23 @@ class AssistantPromptBuilderTest {
         assertTrue(text.contains("always send `event_at` with a status"))
         assertTrue(text.contains("`EXCEPTION` is also only a line when the carrier tracks the package"))
         assertTrue(text.contains("Marking it as received stays with me"))
+    }
+
+    @Test
+    fun `every shop with an icon is named, and other shops keep their own name`() {
+        val line = prompt().lines().single { it.startsWith("- `store`") }
+        for (store in com.michlind.packagetracker.domain.model.Store.entries) {
+            assertTrue(store.name, line.contains(store.displayName))
+        }
+        assertTrue(line.contains("For any other shop, send its real name"))
+    }
+
+    @Test
+    fun `an updated prompt does not make a connected assistant ask for the key again`() {
+        val text = prompt()
+        assertTrue(text.contains("this is only an update"))
+        assertTrue(text.contains("keep the key you already have. Do not ask me for the key again"))
+        assertTrue(text.contains("Ask me for the key only if you do not have one"))
+        assertFalse(text.contains("the key. Ask me for it."))
     }
 }

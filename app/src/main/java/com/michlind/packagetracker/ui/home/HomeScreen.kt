@@ -120,7 +120,10 @@ import com.michlind.packagetracker.R
 import com.michlind.packagetracker.domain.model.SortMode
 import com.michlind.packagetracker.domain.model.TrackedPackage
 import com.michlind.packagetracker.ui.aliimport.BgAliImportWebView
+import com.michlind.packagetracker.domain.model.commonMark
 import com.michlind.packagetracker.ui.components.AssistantMark
+import com.michlind.packagetracker.ui.components.LocalShowPackageMarks
+import com.michlind.packagetracker.ui.components.PackageMarkBadge
 import com.michlind.packagetracker.ui.components.assistantMarkInset
 import com.michlind.packagetracker.ui.components.EmptyState
 import com.michlind.packagetracker.ui.components.PackageCard
@@ -979,9 +982,9 @@ fun PackageGroupCard(
                             )
                         )
                     }
-                    // Any package in the group that the assistant added marks the group.
-                    if (group.packages.any { it.isFromAssistant }) {
-                        AssistantMark(
+                    group.packages.commonMark()?.takeIf { LocalShowPackageMarks.current }?.let { mark ->
+                        PackageMarkBadge(
+                            mark = mark,
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(assistantMarkInset(22.dp))
@@ -1112,7 +1115,7 @@ private fun SubPackageRow(pkg: TrackedPackage, onClick: () -> Unit) {
                 pkg = pkg,
                 placeholderTint = MaterialTheme.colorScheme.onSurfaceVariant,
                 placeholderSize = 26.dp,
-                assistantMarkSize = 18.dp
+                markSize = 18.dp
             )
         }
         Spacer(Modifier.width(14.dp))

@@ -36,6 +36,7 @@ object Changelog {
                 action = "Set it up"
             )
         ),
+        Item(Kind.NEW, "Packages show the icon of the store they came from, once an assistant is connected. Already connected? Copy the prompt from Personal Assistant and paste it to your AI again. Your key stays the same."),
         Item(Kind.BUGFIX, "The AliExpress sign-in shows the phone-sized page again."),
         Item(Kind.NEW, "Combined packages open and close with a small arrow. Settings has a choice for how they start: closed or open."),
         Item(Kind.BUGFIX, "Packages you move to Received by hand now show as Delivered and stop updating.")
