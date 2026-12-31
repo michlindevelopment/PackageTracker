@@ -7,6 +7,7 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.firestore.Blob
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FieldValue
@@ -16,6 +17,7 @@ import com.google.firebase.firestore.WriteBatch
 import com.michlind.packagetracker.BuildConfig
 import com.michlind.packagetracker.domain.cloudsync.AssistantKey
 import com.michlind.packagetracker.domain.cloudsync.AssistantLinkFields
+import com.michlind.packagetracker.domain.cloudsync.AssistantPromptBuilder
 import com.michlind.packagetracker.domain.cloudsync.CloudCommand
 import com.michlind.packagetracker.domain.cloudsync.withDeadline
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -98,14 +100,41 @@ class FirebaseCloudStore @Inject constructor(
 
     /**
      * Uploads the snapshot: always to the owner's own document, and, while an
-     * assistant is connected, into its link document too. One batch, so the
-     * two never disagree.
+     * assistant is connected, into its link document too, there together with
+     * the assistant's instructions of this app version. One batch, so the two
+     * never disagree.
      */
     suspend fun uploadSnapshot(uid: String, snapshot: Map<String, Any>, assistantKey: String?) {
         val batch = db.batch()
         batch.set(snapshotDoc(uid), snapshot)
-        if (assistantKey != null) batch.update(linkDoc(assistantKey), AssistantLinkFields.SNAPSHOT, snapshot)
+        if (assistantKey != null) {
+            batch.update(
+                linkDoc(assistantKey),
+                AssistantLinkFields.SNAPSHOT,
+                snapshot + AssistantPromptBuilder.uploadedInstructions(projectId)
+            )
+        }
         bounded { batch.commit().await() }
+    }
+
+    /** The backup of all packages (see PackageBackup), or null when there is none. */
+    suspend fun readBackup(uid: String): ByteArray? {
+        val doc = bounded { backupDoc(uid).get(Source.SERVER).await() }
+        if (!doc.exists()) return null
+        return (doc.get("data") as? Blob)?.toBytes() ?: throw IOException("The backup holds no data")
+    }
+
+    suspend fun writeBackup(uid: String, data: ByteArray, count: Int, appVersion: String) {
+        bounded {
+            backupDoc(uid).set(
+                mapOf(
+                    "data" to Blob.fromBytes(data),
+                    "count" to count,
+                    "app_version" to appVersion,
+                    "saved_at" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
     }
 
     /**
@@ -210,6 +239,9 @@ class FirebaseCloudStore @Inject constructor(
                 text = doc.data.orEmpty().mapNotNull { (key, value) -> (value as? String)?.let { key to it } }.toMap(),
                 times = doc.data.orEmpty()
                     .mapNotNull { (key, value) -> (value as? Timestamp)?.let { key to it.toDate().time } }
+                    .toMap(),
+                numbers = doc.data.orEmpty()
+                    .mapNotNull { (key, value) -> (value as? Number)?.let { key to it.toDouble() } }
                     .toMap()
             )
         }
@@ -265,7 +297,7 @@ class FirebaseCloudStore @Inject constructor(
     /**
      * Deletes everything this user uploaded. The keys go dead first, so
      * nobody else can read from that moment; then the requests, the links,
-     * the snapshot and last the sharing document, which says what there is
+     * the snapshot, the backup and last the sharing document, which says what there is
      * to delete.
      */
     suspend fun deleteAllData(uid: String) {
@@ -274,6 +306,7 @@ class FirebaseCloudStore @Inject constructor(
         retireLinks(uid, keys)
         deleteRetired(uid, null, keys)
         bounded { snapshotDoc(uid).delete().await() }
+        bounded { backupDoc(uid).delete().await() }
         deleteLegacyCommands(uid)
         bounded { sharingDoc(uid).delete().await() }
     }
@@ -316,6 +349,10 @@ class FirebaseCloudStore @Inject constructor(
 
     private fun snapshotDoc(uid: String): DocumentReference =
         userDoc(uid).collection("snapshot").document("current")
+
+    // Next to the snapshot, so the same owner-only rule covers it.
+    private fun backupDoc(uid: String): DocumentReference =
+        userDoc(uid).collection("snapshot").document("backup")
 
     /**
      * Firestore tasks wait for the server and never fail just because the

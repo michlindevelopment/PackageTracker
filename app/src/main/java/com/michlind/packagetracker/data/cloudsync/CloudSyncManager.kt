@@ -22,8 +22,10 @@ import com.michlind.packagetracker.domain.cloudsync.AssistantLinkFields
 import com.michlind.packagetracker.domain.cloudsync.AssistantPromptBuilder
 import com.michlind.packagetracker.domain.cloudsync.AssistantSetupStep
 import com.michlind.packagetracker.domain.cloudsync.CloudSyncPolicy
+import com.michlind.packagetracker.domain.cloudsync.PackageBackup
 import com.michlind.packagetracker.domain.cloudsync.PackageChangeNotifier
 import com.michlind.packagetracker.domain.cloudsync.PackageSnapshotBuilder
+import com.michlind.packagetracker.domain.model.isMock
 import com.michlind.packagetracker.domain.repository.PackageRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -51,6 +53,8 @@ data class CloudSyncStatus(
     /** False when the build has no Firebase project; the feature is then inert. */
     val available: Boolean,
     val account: CloudAccount? = null,
+    /** False until the account was looked up once; [account] says nothing before that. */
+    val accountKnown: Boolean = false,
     val syncing: Boolean = false,
     /** One line: the step that failed and its error code. Null after a clean sync. */
     val lastError: String? = null,
@@ -58,18 +62,26 @@ data class CloudSyncStatus(
     val lastErrorDetails: String? = null
 )
 
+/** What signing in did for the packages on this phone. */
+data class SignInResult(
+    /** Packages that came back from the backup. */
+    val restored: Int,
+    /** False when the backup could not be read yet; the next refresh tries again. */
+    val backupRead: Boolean
+)
+
 /**
- * Optional Cloud sync: uploads a compact snapshot of the user's packages for
- * an external assistant to read, and has [AssistantCommandProcessor] carry out
- * the changes that assistant may ask for.
+ * Optional Cloud sync, for a user who signed in with Google. It backs up all
+ * packages and brings them back after a reinstall ([PackageBackup]). With an
+ * assistant connected it also uploads a compact snapshot for that assistant to
+ * read, and has [AssistantCommandProcessor] carry out the changes it may ask for.
  *
  * There is one sync, the app's own refresh: [beforeRefresh] reads the
  * assistant's requests, the caller looks up tracking, [afterRefresh] uploads.
  * Changes in between are uploaded a few seconds after they happen.
  *
- * Nothing is uploaded unless the build is configured, the user is signed in
- * and an assistant is connected ([CloudSyncPolicy]); there is no other
- * switch. No failure in here may reach the callers: package refresh and
+ * Nothing is uploaded unless the build is configured and the user is signed
+ * in; what is uploaded then is up to [CloudSyncPolicy]. No failure in here may reach the callers: package refresh and
  * import must behave the same whether or not the cloud answers.
  */
 @Singleton
@@ -94,6 +106,7 @@ class CloudSyncManager @Inject constructor(
     // What went wrong in each half of the last sync, null when it went well.
     @Volatile private var commandsFailure: CloudSyncFailure? = null
     @Volatile private var uploadFailure: CloudSyncFailure? = null
+    @Volatile private var backupFailure: CloudSyncFailure? = null
 
     init {
         // An assistant connected the old way has no access any more: show
@@ -117,15 +130,17 @@ class CloudSyncManager @Inject constructor(
         }
     }
 
-    /** Ask for an upload soon, even if no package row changed. Uploads only while an assistant is connected. */
+    /** Ask for an upload soon, even if no package row changed. */
     fun requestSync() = notifier.notifyChanged()
 
     /** Reads the signed-in account; the first call initialises Firebase. */
     suspend fun refreshAccount() {
         if (!store.isConfigured) return
         val account = withContext(Dispatchers.IO) { runCatching { store.currentAccount() }.getOrNull() }
-        _status.update { it.copy(account = account) }
+        setAccount(account)
     }
+
+    private fun setAccount(account: CloudAccount?) = _status.update { it.copy(account = account, accountKnown = true) }
 
     /**
      * First half of a refresh, to call before tracking is looked up: takes
@@ -161,7 +176,7 @@ class CloudSyncManager @Inject constructor(
     // Call with the mutex held.
     private suspend fun readCloud() {
         val account = runCatching { store.currentAccount() }.getOrNull()
-        _status.update { it.copy(account = account) }
+        setAccount(account)
         if (!CloudSyncPolicy.shouldReadCloud(signedIn = account != null) || account == null) return
         _status.update { it.copy(syncing = true) }
         try {
@@ -211,7 +226,7 @@ class CloudSyncManager @Inject constructor(
 
     // Both halves of a sync report here; the upload's failure is shown first.
     private fun publish(syncing: Boolean) {
-        val failure = uploadFailure ?: commandsFailure
+        val failure = uploadFailure ?: backupFailure ?: commandsFailure
         _status.update {
             it.copy(syncing = syncing, lastError = failure?.summary, lastErrorDetails = failure?.details)
         }
@@ -220,22 +235,102 @@ class CloudSyncManager @Inject constructor(
     private fun clearFailures() {
         commandsFailure = null
         uploadFailure = null
+        backupFailure = null
         publish(syncing = false)
     }
 
     /**
-     * Uploads a fresh snapshot while an assistant is connected; does nothing
-     * otherwise. Returns true when the snapshot was uploaded. Never throws
-     * (except for cancellation).
+     * Puts this account's backup on the phone, once per install and account.
+     * Safe to repeat after a failure halfway: what is there already is not
+     * added again. Returns how many packages came back. Call with the mutex held.
      */
-    private suspend fun upload(): Boolean {
+    private suspend fun restoreBackup(uid: String): Int {
+        if (prefs.isBackupRestored(uid)) return 0
+        val saved = store.readBackup(uid)?.let { PackageBackup.decode(it) }.orEmpty()
+        val merge = PackageBackup.merge(repository.getAllPackages(), saved)
+        var added = 0
+        for (pkg in merge.add) {
+            // An AliExpress import may be running and have added it by now.
+            if (pkg.externalOrderId?.let { repository.getByExternalOrderId(it) } != null) continue
+            repository.addPackage(pkg)
+            added++
+        }
+        merge.update.forEach { repository.updatePackage(it) }
+        prefs.forgetBackup()
+        prefs.setBackupRestored(uid)
+        return added
+    }
+
+    /**
+     * Saves all packages for a reinstall, if anything changed since the last
+     * time. The existing backup is read first on a phone that has not done so
+     * yet; if that fails nothing is saved. Call with the mutex held. Never
+     * throws (except for cancellation).
+     */
+    private suspend fun backUp(uid: String) {
+        if (!prefs.backupEnabled.value) return
+        _status.update { it.copy(syncing = true) }
+        var packageCount = -1
+        var bytes = -1
+        try {
+            restoreBackup(uid)
+            val packages = repository.getAllPackages().filterNot { it.isMock }
+            packageCount = packages.size
+            if (CloudSyncPolicy.shouldBackUp(
+                    signedIn = true,
+                    enabled = prefs.backupEnabled.value,
+                    restored = prefs.isBackupRestored(uid),
+                    packageCount = packages.size
+                )
+            ) {
+                val fingerprint = PackageBackup.fingerprint(packages)
+                if (fingerprint != prefs.backupFingerprint()) {
+                    val data = PackageBackup.encode(packages)
+                    bytes = data.size
+                    store.writeBackup(uid, data, packages.size, BuildConfig.VERSION_NAME)
+                }
+                prefs.setBackedUp(fingerprint, System.currentTimeMillis())
+            }
+            backupFailure = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "backup failed: ${e.javaClass.simpleName}")
+            backupFailure = CloudSyncFailure.of(
+                CloudSyncFailure.STEP_BACKUP,
+                e,
+                mapOf("Packages" to packageCount, "Backup size (bytes)" to bytes)
+            )
+        } finally {
+            publish(syncing = false)
+        }
+    }
+
+    /** "Back up my packages". Off keeps what is already saved. */
+    fun setBackupEnabled(value: Boolean) {
+        prefs.setBackupEnabled(value)
+        if (value) {
+            scope.launch { upload() }
+        } else {
+            backupFailure = null
+            publish(syncing = _status.value.syncing)
+        }
+    }
+
+    /**
+     * Backs the packages up, and uploads a fresh snapshot while an assistant
+     * is connected. Returns true when that snapshot was uploaded; the backup
+     * has no part in the answer. Never throws (except for cancellation).
+     */
+    private suspend fun upload(withBackup: Boolean = true): Boolean {
         if (!store.isConfigured) return false
         return withContext(Dispatchers.IO) {
             mutex.withLock {
                 val account = runCatching { store.currentAccount() }.getOrNull()
-                _status.update { it.copy(account = account) }
-                val key = uploadKey()
-                if (account == null || key == null) return@withLock false
+                setAccount(account)
+                if (account == null) return@withLock false
+                if (withBackup) backUp(account.uid)
+                val key = uploadKey() ?: return@withLock false
                 _status.update { it.copy(syncing = true) }
                 var packageCount = -1
                 var snapshotBytes = -1
@@ -275,8 +370,11 @@ class CloudSyncManager @Inject constructor(
         }
     }
 
-    /** Google sign-in through Credential Manager. Needs an Activity context. */
-    suspend fun signIn(activityContext: Context): Result<Unit> {
+    /**
+     * Google sign-in through Credential Manager. Needs an Activity context.
+     * Turns the backup on and brings back what was saved before.
+     */
+    suspend fun signIn(activityContext: Context): Result<SignInResult> {
         if (!store.isConfigured) return Result.failure(IllegalStateException("Not available in this build"))
         return try {
             val request = GetCredentialRequest.Builder()
@@ -292,7 +390,7 @@ class CloudSyncManager @Inject constructor(
             }
             val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
             val account = withContext(Dispatchers.IO) { store.signInWithGoogleIdToken(idToken) }
-            _status.update { it.copy(account = account) }
+            setAccount(account)
             clearFailures()
             try {
                 withContext(Dispatchers.IO) { mutex.withLock { reconcile(account.uid) } }
@@ -303,12 +401,23 @@ class CloudSyncManager @Inject constructor(
                 // could claim "private" while an assistant still has access.
                 Log.w(TAG, "reading sharing failed: ${e.javaClass.simpleName}")
                 runCatching { store.signOut() }
-                _status.update { it.copy(account = null) }
+                setAccount(null)
                 return Result.failure(IllegalStateException("Couldn't read your cloud settings. Try again."))
             }
-            // An assistant connected on another phone: this one uploads too.
+            prefs.setBackupEnabled(true)
+            // Not a reason to refuse the sign-in: nothing is saved over the
+            // backup before it was read, and every refresh tries again.
+            val restored = try {
+                withContext(Dispatchers.IO) { mutex.withLock { restoreBackup(account.uid) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "restoring failed: ${e.javaClass.simpleName}")
+                null
+            }
+            // The first backup. And an assistant connected on another phone: this one uploads too.
             scope.launch { upload() }
-            Result.success(Unit)
+            Result.success(SignInResult(restored = restored ?: 0, backupRead = restored != null))
         } catch (e: GetCredentialCancellationException) {
             Result.failure(CancellationException("Sign-in cancelled"))
         } catch (e: NoCredentialException) {
@@ -323,7 +432,7 @@ class CloudSyncManager @Inject constructor(
 
     suspend fun signOut(activityContext: Context) {
         runCatching { store.signOut() }
-        _status.update { it.copy(account = null) }
+        setAccount(null)
         clearFailures()
         // Forget the chosen Google account too, so the next sign-in asks again.
         runCatching {
@@ -511,9 +620,16 @@ class CloudSyncManager @Inject constructor(
         scope.launch { upload() }
     }
 
-    /** The instructions to paste to the assistant, or null when none is connected. Holds no secret. */
-    fun assistantPrompt(): String? =
-        if (mayCopy()) AssistantPromptBuilder.build(store.projectId) else null
+    /**
+     * The short text to paste to the assistant once, or null when none is
+     * connected. Holds no secret. The full instructions are uploaded, now
+     * once more: right after an app update they may not be there yet.
+     */
+    fun assistantPrompt(): String? {
+        if (!mayCopy()) return null
+        scope.launch { upload(withBackup = false) }
+        return AssistantPromptBuilder.setupText(store.projectId)
+    }
 
     /**
      * The key, for "Copy key" only. Never log it and never put it in an error
@@ -541,7 +657,7 @@ class CloudSyncManager @Inject constructor(
             override suspend fun hasLink(): Boolean = prefs.assistantKey() != null
             override suspend fun createLink() = connectAssistant(uploadAfter = false).getOrThrow()
             override suspend fun uploadSummary() {
-                if (!upload()) throw IllegalStateException(uploadFailure?.summary ?: "The upload did not finish")
+                if (!upload(withBackup = false)) throw IllegalStateException(uploadFailure?.summary ?: "The upload did not finish")
             }
             override suspend fun readBack(): AssistantReadBack {
                 val key = prefs.assistantKey() ?: throw IllegalStateException("No assistant is connected")
@@ -553,8 +669,9 @@ class CloudSyncManager @Inject constructor(
 
     /**
      * Disconnects the assistant: its key opens nothing from the moment this
-     * succeeds, and the link and its requests are then deleted. Uploading
-     * stops with it. The owner's own copy of the snapshot stays in the cloud;
+     * succeeds, and the link and its requests are then deleted. The snapshot
+     * is no longer uploaded; the backup goes on. The owner's own copy of the
+     * snapshot stays in the cloud;
      * [deleteCloudData] removes that too.
      */
     suspend fun disconnectAssistant(): Result<Unit> = owned { uid ->
@@ -571,13 +688,17 @@ class CloudSyncManager @Inject constructor(
     }
 
     /**
-     * Deletes everything this user uploaded (snapshot, key, requests) and
-     * what is left of an old assistant login. Call before signing out: only
+     * Deletes everything this user uploaded (snapshot, backup, key, requests)
+     * and what is left of an old assistant login, and switches the backup off,
+     * or the next refresh would upload it all again. Call before signing out: only
      * the signed-in owner may delete.
      */
     suspend fun deleteCloudData(): Result<Unit> = owned { uid ->
         mutex.withLock {
+            // First: if the deletion stops halfway, the next backup is written in full.
+            prefs.forgetBackup()
             store.deleteAllData(uid)
+            prefs.setBackupEnabled(false)
             prefs.legacyAssistantLogin()?.let { (email, password) ->
                 quietly("deleting the old assistant login") { store.deleteLegacyAssistantUser(email, password) }
             }

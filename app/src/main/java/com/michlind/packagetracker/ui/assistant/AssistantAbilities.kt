@@ -275,6 +275,7 @@ private fun reasonText(reason: String?): String = stringResource(
         AssistantCommandValidator.REASON_DUPLICATE -> R.string.assistant_reason_duplicate
         AssistantCommandValidator.REASON_DECLINED -> R.string.assistant_reason_declined
         AssistantCommandValidator.REASON_TRACKING_LOCKED -> R.string.assistant_reason_tracking_locked
+        AssistantCommandValidator.REASON_PRICE_LOCKED -> R.string.assistant_reason_price_locked
         AssistantCommandValidator.REASON_PACKAGE_RECEIVED -> R.string.assistant_reason_received
         AssistantCommandValidator.REASON_NOTHING_TO_CHANGE -> R.string.assistant_reason_nothing
         CloudCommandValidator.REASON_UNKNOWN_PACKAGE -> R.string.assistant_reason_unknown_package

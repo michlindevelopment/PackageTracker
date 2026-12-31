@@ -24,7 +24,9 @@ data class AliOrderImport(
     val priceCurrency: String? = null,
     val storeName: String? = null,
     // Product page when the order card links to exactly one product, else null.
-    val itemUrl: String? = null
+    val itemUrl: String? = null,
+    // Until when AliExpress refunds the order if it has not arrived; 0 when not read.
+    val protectedUntil: Long = 0L
 )
 
 /**

@@ -105,7 +105,9 @@
     tabSettleMs: 1500,
     settlePollIntervalMs: 100,
     settleStableMs: 300,
-    iframePostLoadGraceMs: 2000
+    iframePostLoadGraceMs: 2000,
+    // Orders whose buyer protection date the app knows already.
+    protectionKnownIds: []
   };
   var CFG = (function () {
     var src = window.__AliImportConfig || {};
@@ -591,6 +593,13 @@
       var viaLabel = matchDateShape(lab[1]);
       if (viaLabel) return viaLabel;
     }
+    // The narrow layout (what the phone's hidden WebView gets) prints the date
+    // with no label, alone on its line. A delivery day never stands alone.
+    var lines = text.split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      var alone = matchDateShape(lines[i]);
+      if (alone && alone === lines[i].trim()) return alone;
+    }
     return labelOnly ? '' : matchDateShape(text);
   }
 
@@ -950,7 +959,10 @@
       var headerInfoTxt = headerInfoEl
         ? (headerInfoEl.innerText || headerInfoEl.textContent || '')
         : '';
+      //    The narrow layout has its own element for it, without a label.
+      var narrowDateEl = card.querySelector('.order-item-header-date, [data-pl="order_item_header_date"]');
       var dateText = findOrderDateText(headerInfoTxt, false) ||
+        findOrderDateText(narrowDateEl ? narrowDateEl.textContent : '', false) ||
         findOrderDateText(card.innerText || card.textContent || '', true);
 
       // 4b) Order total ("Total:₪ 108.40") and the seller's store name.
@@ -1319,6 +1331,41 @@
     });
   }
 
+  // "Refund if no delivery before Jan 31, 2027", on the order's own page. The
+  // detail API answers with a stub, so the page is loaded in the hidden iframe
+  // like the tracking page. Resolves to 0 when the page doesn't say it.
+  function protectionDateIn(text) {
+    var m = (text || '').match(/refund if no delivery before\s+([A-Z][a-z]{2,8}\.?\s+\d{1,2},?\s+\d{4})/i);
+    return m ? parseOrderDate(m[1]) : 0;
+  }
+
+  function getProtectionViaIframe(orderId, slot) {
+    return new Promise(function (resolve) {
+      var iframe = document.createElement('iframe');
+      iframe.setAttribute('aria-hidden', 'true');
+      iframe.style.cssText = 'position:absolute;width:1px;height:1px;border:0;left:-99999px;top:-99999px;';
+      var startedAt = now();
+      var loadedAt = 0;
+      iframe.onload = function () { loadedAt = now(); };
+      function finish(at) {
+        console.log('[Ali] protection order=' + orderId + ' found=' + (at > 0) + ' t=' + (now() - startedAt) + 'ms slot=' + slot);
+        try { iframe.parentNode.removeChild(iframe); } catch (_) {}
+        resolve(at);
+      }
+      function poll() {
+        var at = 0;
+        try { at = protectionDateIn(iframe.contentDocument.body.textContent); } catch (_) {}
+        var gaveUp = now() - startedAt >= CFG.iframeHardTimeoutMs ||
+          (loadedAt && now() - loadedAt >= CFG.iframePostLoadGraceMs * 2);
+        if (at > 0 || gaveUp) { finish(at); return; }
+        setTimeout(poll, CFG.iframePollIntervalMs);
+      }
+      iframe.src = '/p/order/detail.html?orderId=' + encodeURIComponent(orderId);
+      document.body.appendChild(iframe);
+      setTimeout(poll, CFG.iframePollIntervalMs);
+    });
+  }
+
   function getTrackingFromDOM(orderId) {
     var inner = new Promise(function (resolve) {
       var found;
@@ -1677,6 +1724,15 @@
             ' outcome=' + (tn ? outcome : outcome + '+fallbackMiss') +
             ' tn=' + (tn ? 'yes' : 'no') + ' lookup=' + fmtMs(lookupMs));
         }
+        // Only for orders on their way, and only until the date is known.
+        var wantsProtection = !isReceivedStatus(o.statusText) && !isCancelledStatus(o.statusText) &&
+          !isNotYetShipped(o.statusText) && CFG.protectionKnownIds.indexOf(o.orderId) === -1;
+        return (wantsProtection ? getProtectionViaIframe(o.orderId, slot) : Promise.resolve(0))
+          .catch(function () { return 0; })
+          .then(function (protectedUntil) { report(tn, protectedUntil); });
+      });
+
+      function report(tn, protectedUntil) {
         var payload = {
           orderId: o.orderId,
           name: o.name,
@@ -1689,10 +1745,11 @@
           priceAmount: (typeof o.priceAmount === 'number') ? o.priceAmount : null,
           priceCurrency: o.priceCurrency || null,
           storeName: o.storeName || null,
-          itemUrl: o.itemUrl || null
+          itemUrl: o.itemUrl || null,
+          protectedUntil: protectedUntil
         };
         try { BRIDGE.onOrder(JSON.stringify(payload), i + 1, all.length); } catch (_) {}
-      });
+      }
     }
 
     // Single greppable line (adb logcat -s DTAG) that explains where the

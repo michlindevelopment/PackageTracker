@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -33,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -48,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -130,6 +133,8 @@ private fun AssistantStatusScreen(
     val status by viewModel.status.collectAsStateWithLifecycle()
     val leftoverData by viewModel.leftoverData.collectAsStateWithLifecycle()
     val lastSyncedAt by viewModel.lastSyncedAt.collectAsStateWithLifecycle()
+    val backupEnabled by viewModel.backupEnabled.collectAsStateWithLifecycle()
+    val lastBackupAt by viewModel.lastBackupAt.collectAsStateWithLifecycle()
     val hasAssistant by viewModel.assistantConnected.collectAsStateWithLifecycle()
     val abilities by viewModel.abilities.collectAsStateWithLifecycle()
     val askBeforeAdding by viewModel.askBeforeAdding.collectAsStateWithLifecycle()
@@ -320,6 +325,32 @@ private fun AssistantStatusScreen(
                     context = context,
                     onMessage = showMessage
                 )
+
+                // --- Backup -------------------------------------------------
+                SectionTitle(stringResource(R.string.backup_section))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(value = backupEnabled, enabled = !busy, role = Role.Switch, onValueChange = viewModel::setBackupEnabled),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.backup_title), style = MaterialTheme.typography.bodyLarge)
+                        Faded(stringResource(if (backupEnabled) R.string.backup_body else R.string.backup_body_off))
+                    }
+                    Spacer(Modifier.size(12.dp))
+                    Switch(checked = backupEnabled, onCheckedChange = null, enabled = !busy)
+                }
+                if (backupEnabled) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.backup_last,
+                            DateUtils.relativeTime(lastBackupAt) ?: stringResource(R.string.assistant_never)
+                        ),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
 
                 // --- Sync ---------------------------------------------------
                 SectionTitle(stringResource(R.string.assistant_section_sync))

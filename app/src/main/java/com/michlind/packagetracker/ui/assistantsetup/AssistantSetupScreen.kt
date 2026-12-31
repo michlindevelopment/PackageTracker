@@ -40,6 +40,7 @@ fun AssistantSetupScreen(
 ) {
     val status by viewModel.status.collectAsStateWithLifecycle()
     val step by viewModel.step.collectAsStateWithLifecycle()
+    val signInSkipped by viewModel.signInSkipped.collectAsStateWithLifecycle()
     val progress by viewModel.progress.collectAsStateWithLifecycle()
     val leftoverData by viewModel.leftoverData.collectAsStateWithLifecycle()
     val abilities by viewModel.abilities.collectAsStateWithLifecycle()
@@ -63,7 +64,7 @@ fun AssistantSetupScreen(
 
     val current = step
     // The system back button goes one page back, like the arrow.
-    BackHandler(enabled = current != null && current.previous() != null) { viewModel.back() }
+    BackHandler(enabled = current?.previous(signInSkipped) != null) { viewModel.back() }
 
     when {
         !status.available -> Surface(Modifier.fillMaxSize()) {
@@ -88,7 +89,8 @@ fun AssistantSetupScreen(
                 keyCopied = keyCopied,
                 problem = problem?.line,
                 leftoverData = leftoverData,
-                migrated = migrated
+                migrated = migrated,
+                signInSkipped = signInSkipped
             ),
             actions = OnboardingActions(
                 onClose = {

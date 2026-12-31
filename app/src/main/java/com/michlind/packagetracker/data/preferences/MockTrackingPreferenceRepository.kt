@@ -31,8 +31,18 @@ class MockTrackingPreferenceRepository @Inject constructor(
         _enabled.value = value
     }
 
+    /** Mock packages are in the list: the debug app then shows store lines without an assistant. */
+    private val _mocksAdded = MutableStateFlow(prefs.getBoolean(KEY_MOCKS_ADDED, false))
+    val mocksAdded: StateFlow<Boolean> = _mocksAdded.asStateFlow()
+
+    fun setMocksAdded(value: Boolean) {
+        prefs.edit { putBoolean(KEY_MOCKS_ADDED, value) }
+        _mocksAdded.value = value
+    }
+
     private companion object {
         const val PREFS_NAME = "ptracker_settings"
+        const val KEY_MOCKS_ADDED = "mock_packages_added"
         const val KEY_ENABLED = "mock_tracking_enabled"
     }
 }

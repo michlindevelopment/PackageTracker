@@ -26,10 +26,13 @@ enum class AssistantSetupStep {
             DONE -> 3
         }
 
-    /** Where Back leads. The wait is never a place to go back to. */
-    fun previous(): AssistantSetupStep? = when (this) {
+    /**
+     * Where Back leads. The wait is never a place to go back to, and neither
+     * is the sign-in page when it was skipped ([signInSkipped]).
+     */
+    fun previous(signInSkipped: Boolean = false): AssistantSetupStep? = when (this) {
         WELCOME -> null
-        PERMISSIONS -> WELCOME
+        PERMISSIONS -> WELCOME.takeUnless { signInSkipped }
         PREPARING, CONNECT -> PERMISSIONS
         DONE -> CONNECT
     }
@@ -64,6 +67,10 @@ data class AssistantSetupProgress(
     /** The first summary was uploaded and read back with the key. */
     val verified: Boolean
 ) {
+    /** Where to open the setup: as [resumeAt], and someone who is signed in is not shown the sign-in page. */
+    fun openAt(saved: AssistantSetupStep): AssistantSetupStep =
+        resumeAt(saved).let { if (it == AssistantSetupStep.WELCOME && signedIn) AssistantSetupStep.PERMISSIONS else it }
+
     /** May the user move on from [step]? */
     fun canLeave(step: AssistantSetupStep): Boolean = when (step) {
         AssistantSetupStep.WELCOME -> signedIn

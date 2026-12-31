@@ -75,6 +75,17 @@ class AssistantSetupStepTest {
     }
 
     @Test
+    fun `someone signed in is not shown the sign-in page`() {
+        assertEquals(WELCOME, nothingDone.openAt(WELCOME))
+        assertEquals(PERMISSIONS, signedIn.openAt(WELCOME))
+        assertEquals(PERMISSIONS, signedIn.openAt(CONNECT))
+        assertEquals(CONNECT, checked.openAt(CONNECT))
+        // And Back does not lead there either.
+        assertNull(PERMISSIONS.previous(signInSkipped = true))
+        assertEquals(PERMISSIONS, CONNECT.previous(signInSkipped = true))
+    }
+
+    @Test
     fun `closed during the wait, it comes back to the wait and checks again`() {
         assertEquals(PREPARING, linked.resumeAt(PREPARING))
         // Once the check has passed the wait is over.

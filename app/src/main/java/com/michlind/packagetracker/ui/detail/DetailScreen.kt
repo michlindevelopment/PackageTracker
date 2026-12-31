@@ -1375,7 +1375,7 @@ private fun LazyListScope.smsItems(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "The AliTrack SMS Plugin is installed but hasn't " +
+                    text = "The Boxi SMS Plugin is installed but hasn't " +
                         "been given access to your messages yet. Open it and " +
                         "tap Grant SMS access.",
                     style = MaterialTheme.typography.bodyMedium,

@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var themeRepo: ThemePreferenceRepository
     @Inject lateinit var cloudSyncPrefs: CloudSyncPreferenceRepository
+    @Inject lateinit var mockPrefs: com.michlind.packagetracker.data.preferences.MockTrackingPreferenceRepository
 
     @OptIn(ExperimentalPermissionsApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -114,7 +115,9 @@ class MainActivity : ComponentActivity() {
 
                 Surface(modifier = Modifier.fillMaxSize()) {
                     val assistantConnected by cloudSyncPrefs.assistantConnected.collectAsStateWithLifecycle()
-                    CompositionLocalProvider(LocalShowPackageMarks provides assistantConnected) {
+                    val mocksAdded by mockPrefs.mocksAdded.collectAsStateWithLifecycle()
+                    val showMarks = assistantConnected || (com.michlind.packagetracker.BuildConfig.DEBUG && mocksAdded)
+                    CompositionLocalProvider(LocalShowPackageMarks provides showMarks) {
                         AppNavigation(
                             startPackageId = startPackageId,
                             openAssistant = openAssistant,

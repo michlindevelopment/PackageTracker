@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.michlind.packagetracker.domain.model.PackageMark
 import com.michlind.packagetracker.domain.model.TrackedPackage
 import com.michlind.packagetracker.domain.model.mark
 
@@ -39,7 +40,8 @@ import com.michlind.packagetracker.domain.model.mark
  *
  * With [markSize] set, the package also gets its [PackageMarkBadge] (the shop's
  * icon, or the robot) in the bottom-right corner (lists pass it, the detail
- * header does not). The mosaic's "+N" tile then moves to the bottom-left.
+ * header does not). With [shopMark] off only the robot is shown, for places that
+ * name the shop in a [StoreLine] instead. The mosaic's "+N" tile then moves to the bottom-left.
  */
 @Composable
 fun PackagePhoto(
@@ -48,9 +50,12 @@ fun PackagePhoto(
     placeholderSize: Dp,
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
-    markSize: Dp? = null
+    markSize: Dp? = null,
+    shopMark: Boolean = true
 ) {
-    val mark = pkg.mark.takeIf { markSize != null && LocalShowPackageMarks.current }
+    val mark = pkg.mark.takeIf {
+        markSize != null && LocalShowPackageMarks.current && (shopMark || it !is PackageMark.Shop)
+    }
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val itemUris = pkg.itemPhotoUris
         when {

@@ -16,6 +16,7 @@ sealed class Screen(val route: String) {
     data object Statistics : Screen("statistics")
     data object Settings : Screen("settings")
     data object Assistant : Screen("assistant")
+    data object SignIn : Screen("sign_in")
     data object AliLogin : Screen("aliexpress_login")
     data object Captcha : Screen("captcha/{trackingNumber}") {
         fun createRoute(trackingNumber: String) = "captcha/$trackingNumber"

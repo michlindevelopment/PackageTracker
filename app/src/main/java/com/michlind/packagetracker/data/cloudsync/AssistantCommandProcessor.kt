@@ -17,6 +17,7 @@ import com.michlind.packagetracker.data.cloudsync.photo.AssistantPhotoFetcher
 import com.michlind.packagetracker.data.cloudsync.photo.PhotoFetch
 import com.michlind.packagetracker.domain.cloudsync.AssistantPackages
 import com.michlind.packagetracker.domain.cloudsync.AssistantPhotos
+import com.michlind.packagetracker.domain.cloudsync.AssistantPrice
 import com.michlind.packagetracker.domain.cloudsync.AssistantRateLimit
 import com.michlind.packagetracker.domain.cloudsync.AssistantTakeover
 import com.michlind.packagetracker.domain.cloudsync.AssistantText
@@ -27,6 +28,7 @@ import com.michlind.packagetracker.domain.cloudsync.UpdateTrackingRequest
 import com.michlind.packagetracker.domain.model.PackageStatus
 import com.michlind.packagetracker.domain.model.TrackedPackage
 import com.michlind.packagetracker.domain.repository.PackageRepository
+import com.michlind.packagetracker.util.Money
 import com.michlind.packagetracker.util.NotificationUtils
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -626,7 +628,8 @@ class AssistantCommandProcessor @Inject constructor(
         request.store,
         request.status?.displayName,
         request.tracking?.let { "Tracking $it" },
-        request.eventText
+        request.eventText,
+        request.price?.let(::describe)
     ).joinToString(" · ").ifBlank { "New package" }
 
     private fun describe(request: UpdateTrackingRequest): String = listOfNotNull(
@@ -636,8 +639,11 @@ class AssistantCommandProcessor @Inject constructor(
         request.localTracking?.let { "Local tracking $it" },
         request.courier?.let { "Courier $it" },
         request.etaMs?.let { "Expected ${DATE.format(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()))}" },
+        request.price?.let(::describe),
         request.imageUrl?.let { "Photo" }
     ).joinToString(" · ")
+
+    private fun describe(price: AssistantPrice): String = "Price ${Money.format(price.amount, price.currency)}"
 
     // A refused request is described from what it claimed, cleaned and short.
     private fun describe(command: CloudCommand): String =

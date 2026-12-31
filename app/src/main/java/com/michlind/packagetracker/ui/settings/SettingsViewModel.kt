@@ -21,7 +21,10 @@ import com.michlind.packagetracker.data.repository.SmsRepository
 import com.michlind.packagetracker.data.updater.DownloadProgress
 import com.michlind.packagetracker.domain.model.PackageStatus
 import com.michlind.packagetracker.domain.model.ThemePreference
+import com.michlind.packagetracker.domain.model.ALI_ORDER_PREFIX
+import com.michlind.packagetracker.domain.model.MockPackages
 import com.michlind.packagetracker.domain.model.TrackedPackage
+import com.michlind.packagetracker.domain.model.isMock
 import com.michlind.packagetracker.domain.model.TrackingEvent
 import com.michlind.packagetracker.domain.model.UpdateCheckResult
 import com.michlind.packagetracker.domain.repository.PackageRepository
@@ -65,6 +68,7 @@ class SettingsViewModel @Inject constructor(
     private val notificationPrefs: NotificationPreferenceRepository,
     private val syncOnResumePrefs: SyncOnResumePreferenceRepository,
     private val combinedCardsPrefs: com.michlind.packagetracker.data.preferences.CombinedCardsPreferenceRepository,
+    private val manualAddPrefs: com.michlind.packagetracker.data.preferences.ManualAddPreferenceRepository,
     private val mockTrackingPrefs: MockTrackingPreferenceRepository,
     private val packageRepository: PackageRepository,
     private val checkForUpdate: CheckForUpdateUseCase,
@@ -163,6 +167,9 @@ class SettingsViewModel @Inject constructor(
 
     val combinedCardsOpen: StateFlow<Boolean> = combinedCardsPrefs.openByDefault
     fun setCombinedCardsOpen(value: Boolean) = combinedCardsPrefs.setOpenByDefault(value)
+
+    val manualAddShown: StateFlow<Boolean> = manualAddPrefs.shown
+    fun setManualAddShown(value: Boolean) = manualAddPrefs.setShown(value)
 
     val mockTrackingEnabled: StateFlow<Boolean> = mockTrackingPrefs.enabled
     fun setMockTrackingEnabled(value: Boolean) = mockTrackingPrefs.setEnabled(value)
@@ -318,8 +325,9 @@ class SettingsViewModel @Inject constructor(
 
     fun seedMockPackages() {
         viewModelScope.launch {
-            val mocks = buildMockPackages()
+            val mocks = buildMockPackages() + MockPackages.fromOtherStores()
             mocks.forEach { packageRepository.addPackage(it) }
+            mockTrackingPrefs.setMocksAdded(true)
             _message.value = "Added ${mocks.size} mock packages"
         }
     }
@@ -328,11 +336,9 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val all = packageRepository.getNonReceivedPackages() +
                 packageRepository.getReceivedPackages().first()
-            val mocks = all.filter {
-                it.name.startsWith(MOCK_NAME_PREFIX) ||
-                    it.trackingNumber.startsWith(MOCK_TN_PREFIX)
-            }
+            val mocks = all.filter { it.isMock }
             mocks.forEach { packageRepository.deletePackage(it.id) }
+            mockTrackingPrefs.setMocksAdded(false)
             _message.value =
                 if (mocks.isEmpty()) "No mock packages found"
                 else "Removed ${mocks.size} mock packages"
@@ -349,8 +355,6 @@ class SettingsViewModel @Inject constructor(
         const val SMS_PLUGIN_URL =
             "https://github.com/michlindevelopment/PackageTracker/releases/latest/download/" +
                 SMS_PLUGIN_FILE
-        const val MOCK_NAME_PREFIX = "Mock — "
-        const val MOCK_TN_PREFIX = "MOCK"
         const val HOUR_MS = 60L * 60 * 1000
         const val DAY_MS = 24 * HOUR_MS
     }
@@ -463,7 +467,8 @@ class SettingsViewModel @Inject constructor(
                 "GWMS_ACCEPT" to "Order received successfully",
                 "LH_DEPART" to "Left from departure country/region",
                 "GTMS_DO_DEPART" to "Out for delivery",
-                "SIGN" to "Signed"
+                "SIGN" to "Signed",
+                endDaysAgo = 10
             )
         ),
         mockPackage(
@@ -475,7 +480,8 @@ class SettingsViewModel @Inject constructor(
                 startDaysAgo = 31,
                 "GWMS_ACCEPT" to "Order received successfully",
                 "CC_IM_SUCCESS" to "Import customs clearance complete",
-                "SIGN" to "Signed"
+                "SIGN" to "Signed",
+                endDaysAgo = 5
             )
         ),
         mockPackage(
@@ -487,7 +493,8 @@ class SettingsViewModel @Inject constructor(
                 startDaysAgo = 19,
                 "GWMS_ACCEPT" to "Order received successfully",
                 "GTMS_ACCEPT" to "Received by local delivery company",
-                "SIGN" to "Signed"
+                "SIGN" to "Signed",
+                endDaysAgo = 2
             )
         )
     )
@@ -518,7 +525,13 @@ class SettingsViewModel @Inject constructor(
             estimatedDeliveryTime = etaDaysFromNow?.let { now + it * DAY_MS },
             daysInTransit = daysInTransit,
             originCountry = "Mainland China",
-            destCountry = "Israel"
+            destCountry = "Israel",
+            // An AliExpress order, so its date and price count in Statistics.
+            // Not the unsent ones: a real sync removes AliExpress orders it
+            // no longer finds there.
+            externalOrderId = trackingNumber.takeIf { it.isNotEmpty() }?.let { "${ALI_ORDER_PREFIX}mock-$name" },
+            priceAmount = 10.0 + createdDaysAgo * 3.7,
+            priceCurrency = "ILS"
         )
     }
 
@@ -526,11 +539,12 @@ class SettingsViewModel @Inject constructor(
     // stage, so the Detail timeline looks plausible.
     private fun mockEvents(
         startDaysAgo: Int,
-        vararg stages: Pair<String, String>
+        vararg stages: Pair<String, String>,
+        endDaysAgo: Int = 0
     ): List<TrackingEvent> {
         val now = System.currentTimeMillis()
         val start = now - startDaysAgo * DAY_MS
-        val step = if (stages.size > 1) (now - HOUR_MS - start) / (stages.size - 1) else 0L
+        val step = if (stages.size > 1) (now - endDaysAgo * DAY_MS - HOUR_MS - start) / (stages.size - 1) else 0L
         val fmt = SimpleDateFormat("MMM d, yyyy HH:mm", Locale.US)
         return stages.mapIndexed { i, (actionCode, description) ->
             val time = start + i * step

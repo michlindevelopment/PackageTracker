@@ -251,6 +251,33 @@ class AssistantPackagesTest {
     }
 
     @Test
+    fun `a price alone changes the price alone, and undo takes it back`() {
+        val before = pkg().copy(isReceived = true, priceAmount = 5.0, priceCurrency = "US $")
+        val after = AssistantPackages.applyUpdate(
+            before, UpdateTrackingRequest(2, price = AssistantPrice(129.9, "ILS")), now, utc
+        )
+        assertEquals(before.copy(priceAmount = 129.9, priceCurrency = "ILS"), after)
+        fun undo(current: TrackedPackage) =
+            AssistantPackages.undoUpdate(current, AssistantPackages.undoState(before), AssistantPackages.undoState(after))
+        assertEquals(before, undo(after))
+        // The user typed another one since: that stays.
+        assertEquals(99.0, undo(after.copy(priceAmount = 99.0)).priceAmount!!, 0.0)
+        // Undo of a first price leaves none.
+        val none = pkg()
+        val first = AssistantPackages.applyUpdate(none, UpdateTrackingRequest(2, price = AssistantPrice(1.0, "ILS")), now, utc)
+        assertEquals(none, AssistantPackages.undoUpdate(first, AssistantPackages.undoState(none), AssistantPackages.undoState(first)))
+    }
+
+    @Test
+    fun `a new package keeps its price`() {
+        val added = AssistantPackages.newPackage(
+            AddPackageRequest(name = "Cable", sourceKey = "shop:1", price = AssistantPrice(12.5, "USD")), now, utc
+        )
+        assertEquals(12.5, added.priceAmount!!, 0.0)
+        assertEquals("USD", added.priceCurrency)
+    }
+
+    @Test
     fun `undo removes only the line of its own update`() {
         val first = AssistantPackages.applyUpdate(
             pkg(), UpdateTrackingRequest(2, status = PackageStatus.SHIPPED, eventAtMs = now - 5000), now, utc

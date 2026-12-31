@@ -23,6 +23,7 @@ data class CloudSyncFailure(val summary: String, val details: String) {
     companion object {
         const val STEP_COMMANDS = "Reading assistant requests"
         const val STEP_UPLOAD = "Uploading packages"
+        const val STEP_BACKUP = "Backing up packages"
 
         /** Short machine-style code of what went wrong, e.g. PERMISSION_DENIED. */
         fun codeOf(e: Throwable): String = when (e) {

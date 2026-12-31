@@ -120,10 +120,14 @@ import com.michlind.packagetracker.R
 import com.michlind.packagetracker.domain.model.SortMode
 import com.michlind.packagetracker.domain.model.TrackedPackage
 import com.michlind.packagetracker.ui.aliimport.BgAliImportWebView
+import com.michlind.packagetracker.domain.model.PackageMark
 import com.michlind.packagetracker.domain.model.commonMark
+import com.michlind.packagetracker.domain.model.mark
 import com.michlind.packagetracker.ui.components.AssistantMark
 import com.michlind.packagetracker.ui.components.LocalShowPackageMarks
 import com.michlind.packagetracker.ui.components.PackageMarkBadge
+import com.michlind.packagetracker.ui.components.StoreLine
+import com.michlind.packagetracker.ui.components.StoreOrStatusLine
 import com.michlind.packagetracker.ui.components.assistantMarkInset
 import com.michlind.packagetracker.ui.components.EmptyState
 import com.michlind.packagetracker.ui.components.PackageCard
@@ -143,6 +147,7 @@ fun HomeScreen(
     onSearchClick: () -> Unit = {},
     onStatisticsClick: () -> Unit = {},
     onAssistantClick: () -> Unit = {},
+    onSignInClick: () -> Unit = {},
     onSignInToAliExpress: () -> Unit,
     onVerifyCaptcha: (trackingNumber: String) -> Unit,
     refreshAndShowInTransit: Boolean = false,
@@ -150,6 +155,7 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val assistantConnected by viewModel.assistantConnected.collectAsStateWithLifecycle()
+    val signInOffered by viewModel.signInOffered.collectAsStateWithLifecycle()
     val activeGroups by viewModel.activeGroups.collectAsStateWithLifecycle()
     val receivedGroups by viewModel.receivedGroups.collectAsStateWithLifecycle()
     val notYetSent by viewModel.notYetSentPackages.collectAsStateWithLifecycle()
@@ -157,6 +163,7 @@ fun HomeScreen(
     val refreshingTns by viewModel.refreshingTrackingNumbers.collectAsStateWithLifecycle()
     val syncingUntracked by viewModel.syncingUntracked.collectAsStateWithLifecycle()
     val combinedCards by viewModel.combinedCards.collectAsStateWithLifecycle()
+    val manualAddShown by viewModel.manualAddShown.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val captchaTrackingNumber by viewModel.captchaTrackingNumber.collectAsStateWithLifecycle()
     val updateAvailable by viewModel.updateAvailable.collectAsStateWithLifecycle()
@@ -616,7 +623,8 @@ fun HomeScreen(
                 onAssistant = onAssistantClick.takeIf { viewModel.assistantAvailable },
                 onSettings = onSettingsClick,
                 onClose = { scope.launch { drawerState.close() } },
-                assistantConnected = assistantConnected
+                assistantConnected = assistantConnected,
+                onSignIn = onSignInClick.takeIf { signInOffered }
             )
         }
     ) {
@@ -659,27 +667,29 @@ fun HomeScreen(
             // Dim and ignore taps while a bg import is running — adding a
             // new package mid-import would race the import's own writes
             // and just confuses the bg-import banner counters.
-            FloatingActionButton(
-                modifier = Modifier.alpha(if (bgImportActive) 0.5f else 1f),
-                onClick = onClick@{
-                    if (bgImportActive) return@onClick
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    // If the user is already signed in to AliExpress, the
-                    // "Sign in" option in the sheet has nothing to offer —
-                    // background sync handles new orders automatically. Skip
-                    // the sheet and go straight to manual add. Same loose
-                    // sign=y heuristic used elsewhere in the app.
-                    // A leftover cookie from an expired session must not hide
-                    // the sign-in option, so a known disconnect wins.
-                    val signedIn = AliSession.hasSessionCookie() && !aliDisconnected
-                    if (signedIn) {
-                        onAddClick()
-                    } else {
-                        showAddOptions = true
+            if (manualAddShown) {
+                FloatingActionButton(
+                    modifier = Modifier.alpha(if (bgImportActive) 0.5f else 1f),
+                    onClick = onClick@{
+                        if (bgImportActive) return@onClick
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        // If the user is already signed in to AliExpress, the
+                        // "Sign in" option in the sheet has nothing to offer —
+                        // background sync handles new orders automatically. Skip
+                        // the sheet and go straight to manual add. Same loose
+                        // sign=y heuristic used elsewhere in the app.
+                        // A leftover cookie from an expired session must not hide
+                        // the sign-in option, so a known disconnect wins.
+                        val signedIn = AliSession.hasSessionCookie() && !aliDisconnected
+                        if (signedIn) {
+                            onAddClick()
+                        } else {
+                            showAddOptions = true
+                        }
                     }
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = stringResource(R.string.add_package))
                 }
-            ) {
-                Icon(Icons.Default.Add, contentDescription = stringResource(R.string.add_package))
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -746,6 +756,7 @@ fun HomeScreen(
                         onPackageLongPress = { actionMenuPkg = it },
                         refreshingTrackingNumbers = refreshingTns,
                         syncingUntracked = syncingUntracked,
+                        manualAddShown = manualAddShown,
                         combinedCards = combinedCards,
                         onToggleCombined = viewModel::toggleCombinedCard
                     )
@@ -829,6 +840,7 @@ private fun ActiveList(
     onPackageLongPress: (TrackedPackage) -> Unit,
     refreshingTrackingNumbers: Set<String>,
     syncingUntracked: Boolean,
+    manualAddShown: Boolean,
     combinedCards: CombinedCards,
     onToggleCombined: (String) -> Unit
 ) {
@@ -836,7 +848,9 @@ private fun ActiveList(
         EmptyState(
             iconRes = R.drawable.ic_empty_transit,
             title = stringResource(R.string.empty_in_transit),
-            subtitle = stringResource(R.string.empty_in_transit_sub)
+            subtitle = stringResource(
+                if (manualAddShown) R.string.empty_in_transit_sub else R.string.empty_in_transit_sub_no_add
+            )
         )
     } else {
         LazyColumn(
@@ -915,6 +929,7 @@ fun PackageGroupCard(
     // The package the group's status comes from decides the wording.
     val statusLook = (group.packages.firstOrNull { it.shownStatus == group.status } ?: first).statusLook()
     val statusColor = statusLook.color
+    val groupMark = group.packages.commonMark()
     val gradient = Brush.linearGradient(
         colors = listOf(
             statusColor.copy(alpha = 0.18f),
@@ -948,7 +963,7 @@ fun PackageGroupCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(19.dp),
+                    .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -982,16 +997,17 @@ fun PackageGroupCard(
                             )
                         )
                     }
-                    group.packages.commonMark()?.takeIf { LocalShowPackageMarks.current }?.let { mark ->
+                    // A shop is named under the title instead.
+                    if (groupMark == PackageMark.Assistant && LocalShowPackageMarks.current) {
                         PackageMarkBadge(
-                            mark = mark,
+                            mark = PackageMark.Assistant,
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(assistantMarkInset(22.dp))
                         )
                     }
                 }
-                Spacer(Modifier.width(17.dp))
+                Spacer(Modifier.width(12.dp))
                 // Column min-matches the photo's height so a short title still pins
                 // to the top and the bottom row to the bottom (aligned with the
                 // photo's top and bottom edges); a longer title can grow the column.
@@ -1009,19 +1025,10 @@ fun PackageGroupCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(end = if (onToggleExpanded != null) 22.dp else 0.dp),
+                            .padding(end = if (onToggleExpanded != null) 24.dp else 0.dp),
                         lineHeight = 20.sp
                     )
-                    first.lastEvent?.let { event ->
-                        Text(
-                            text = event.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            lineHeight = 18.sp
-                        )
-                    }
+                    StoreOrStatusLine(groupMark, first.lastEvent?.description)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1064,10 +1071,11 @@ fun PackageGroupCard(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(
                         color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f),
-                        modifier = Modifier.padding(horizontal = 19.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp)
                     )
                     group.packages.forEach { pkg ->
-                        SubPackageRow(pkg = pkg, onClick = { onOrderClick(pkg.id) })
+                        // The header names the shop when all items share it.
+                        SubPackageRow(pkg = pkg, showStore = groupMark !is PackageMark.Shop, onClick = { onOrderClick(pkg.id) })
                     }
                 }
             }
@@ -1096,12 +1104,12 @@ fun PackageGroupCard(
 }
 
 @Composable
-private fun SubPackageRow(pkg: TrackedPackage, onClick: () -> Unit) {
+private fun SubPackageRow(pkg: TrackedPackage, showStore: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 19.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -1115,7 +1123,8 @@ private fun SubPackageRow(pkg: TrackedPackage, onClick: () -> Unit) {
                 pkg = pkg,
                 placeholderTint = MaterialTheme.colorScheme.onSurfaceVariant,
                 placeholderSize = 26.dp,
-                markSize = 18.dp
+                markSize = 18.dp,
+                shopMark = false
             )
         }
         Spacer(Modifier.width(14.dp))
@@ -1130,6 +1139,7 @@ private fun SubPackageRow(pkg: TrackedPackage, onClick: () -> Unit) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+            if (showStore) StoreLine(pkg.mark, Modifier.padding(top = 2.dp))
             if (pkg.isMultiItem) {
                 Text(
                     text = "${pkg.itemCount} items",
@@ -1191,7 +1201,8 @@ internal fun AppDrawerContent(
     onAssistant: (() -> Unit)?,
     onSettings: () -> Unit,
     onClose: () -> Unit,
-    assistantConnected: Boolean = false
+    assistantConnected: Boolean = false,
+    onSignIn: (() -> Unit)? = null
 ) {
     var showSortPicker by remember { mutableStateOf(false) }
     AppDrawerSheet(
@@ -1201,7 +1212,8 @@ internal fun AppDrawerContent(
         onSort = { showSortPicker = true },
         onStatistics = { onClose(); onStatistics() },
         onAssistant = { onClose(); onAssistant?.invoke() },
-        onSettings = { onClose(); onSettings() }
+        onSettings = { onClose(); onSettings() },
+        onSignIn = onSignIn?.let { open -> { onClose(); open() } }
     )
 
     // Single-choice picker for the four sort modes. A bottom sheet (rather than a

@@ -12,7 +12,9 @@ data class CloudCommand(
     /** Every text field of the request, by its name in the cloud. */
     val text: Map<String, String> = emptyMap(),
     /** Every time field of the request (epoch ms), by its name in the cloud. */
-    val times: Map<String, Long> = emptyMap()
+    val times: Map<String, Long> = emptyMap(),
+    /** Every number field of the request, by its name in the cloud. */
+    val numbers: Map<String, Double> = emptyMap()
 )
 
 sealed interface CloudCommandDecision {

@@ -20,6 +20,7 @@ import com.michlind.packagetracker.util.AliSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.map
 import com.michlind.packagetracker.domain.model.AliImportListing
+import com.michlind.packagetracker.domain.BuyerProtection
 import com.michlind.packagetracker.domain.model.AliImportMode
 import com.michlind.packagetracker.domain.model.AliOrderImport
 import com.michlind.packagetracker.domain.model.ImportResult
@@ -231,9 +232,11 @@ class HomeViewModel @Inject constructor(
     private val repository: PackageRepository,
     private val importOrder: ImportAliOrderUseCase,
     private val importPrefs: AliImportPreferenceRepository,
+    private val buyerProtection: com.michlind.packagetracker.data.preferences.BuyerProtectionRepository,
     private val changelogPrefs: ChangelogPreferenceRepository,
     private val syncOnResumePrefs: SyncOnResumePreferenceRepository,
     private val combinedCardsPrefs: com.michlind.packagetracker.data.preferences.CombinedCardsPreferenceRepository,
+    private val manualAddPrefs: com.michlind.packagetracker.data.preferences.ManualAddPreferenceRepository,
     private val checkForUpdate: CheckForUpdateUseCase,
     private val appUpdater: AppUpdater,
     private val smsRepository: SmsRepository,
@@ -246,6 +249,10 @@ class HomeViewModel @Inject constructor(
     val assistantAvailable: Boolean get() = cloudSync.status.value.available
     /** For the side menu: whether an assistant is connected right now. */
     val assistantConnected: StateFlow<Boolean> = cloudSyncPrefs.assistantConnected
+    /** For the side menu: "Sign in" is shown only to someone known to be signed out. */
+    val signInOffered: StateFlow<Boolean> = cloudSync.status
+        .map { it.available && it.accountKnown && it.account == null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val sortMode: StateFlow<SortMode> = sortPrefs.mode
 
@@ -288,6 +295,9 @@ class HomeViewModel @Inject constructor(
     // True while a status sync runs. Packages without a tracking number have
     // nothing to look up at the carrier, but they are part of the sync (the
     // assistant's requests update them), so their cards animate for this long.
+    /** Whether the + button is there (a choice in Settings). */
+    val manualAddShown: StateFlow<Boolean> = manualAddPrefs.shown
+
     // Which combined-package cards show their items (see CombinedCards).
     private val _combinedCards = MutableStateFlow(CombinedCards(combinedCardsPrefs.openByDefault.value))
     val combinedCards: StateFlow<CombinedCards> = _combinedCards.asStateFlow()
@@ -519,6 +529,9 @@ class HomeViewModel @Inject constructor(
                         val result = withContext(Dispatchers.IO) {
                             runCatching {
                                 val order = gson.fromJson(event.json, AliOrderImport::class.java)
+                                buyerProtection.update {
+                                    BuyerProtection.withDate(it, order.orderId, order.protectedUntil) to Unit
+                                }
                                 importOrder(order, mode)
                             }.getOrElse { ImportResult.FAILED }
                         }
@@ -579,7 +592,8 @@ class HomeViewModel @Inject constructor(
             mapOf(
                 "toShipMaxPasses" to importPrefs.toShipPages.value,
                 "shippedMaxPasses" to importPrefs.shippedPages.value,
-                "processedMaxPasses" to importPrefs.processedPages.value
+                "processedMaxPasses" to importPrefs.processedPages.value,
+                "protectionKnownIds" to BuyerProtection.settled(buyerProtection.load(), System.currentTimeMillis())
             )
         )
     }

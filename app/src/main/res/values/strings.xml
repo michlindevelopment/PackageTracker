@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">AliTrack</string>
+    <string name="app_name">Boxi</string>
     <string name="tab_in_transit">On the Way</string>
     <string name="tab_received">Received</string>
     <string name="tab_not_yet_sent">To Ship</string>
@@ -23,6 +23,7 @@
     <string name="confirm_mark_not_received_message">This will move the package back out of the Received tab.</string>
     <string name="empty_in_transit">No packages in transit</string>
     <string name="empty_in_transit_sub">Add a tracking number to start tracking</string>
+    <string name="empty_in_transit_sub_no_add">Your orders will appear here after the next sync</string>
     <string name="empty_received">No received packages</string>
     <string name="empty_received_sub">Packages you\'ve received will appear here</string>
     <string name="empty_not_yet_sent">Nothing ordered yet</string>
@@ -61,7 +62,7 @@
 
     <string name="onboarding_welcome_title">Meet your assistant</string>
     <string name="onboarding_welcome_line">Your own AI assistant can follow and update your packages.</string>
-    <string name="onboarding_welcome_more">Connect the AI assistant you already use, and it can answer questions like \"where is my order?\" and, if you allow it, add packages it finds in your email.\n\nSigning in with Google gives you a private space in the cloud that only you can reach. Your assistant never gets your Google account.\n\nNothing is uploaded until you press \"Create key\" on the next page. From then on a short summary of your packages is uploaded at every refresh: names, tracking numbers, statuses and dates. No photos and no full tracking history.\n\nYou can disconnect at any time and delete what was uploaded.</string>
+    <string name="onboarding_welcome_more">Connect the AI assistant you already use, and it can answer questions like \"where is my order?\" and, if you allow it, add packages it finds in your email.\n\nSigning in with Google gives you a private space online. Your packages are saved there, so they and your statistics come back after a reinstall. Photos stay on this phone. Your assistant never gets your Google account.\n\nYour assistant can read nothing until you press \"Create key\" on the next page. From then on it can read a short summary that is uploaded at every refresh: names, tracking numbers, statuses and dates.\n\nYou can disconnect at any time and delete what was uploaded.</string>
 
     <string name="onboarding_permissions_title">What may it do?</string>
     <string name="onboarding_permissions_fact">Connecting shares your package list with your assistant.</string>
@@ -79,7 +80,7 @@
     <string name="onboarding_card_prompt_line">Paste it in the chat</string>
     <string name="onboarding_card_key">Key</string>
     <string name="onboarding_card_key_line">Paste it in its secret storage</string>
-    <string name="onboarding_connect_more">The prompt is a ready-made text that explains everything to any AI assistant. It does not contain the key, so it can go in a normal chat.\n\nYour assistant will then ask for the key. Put it in the assistant\'s secret storage (a secure or secret settings field), not in a normal chat. Anyone who has the key can see your packages and send requests until you replace it.\n\nYour packages are uploaded already, so you can also do this later: both can be copied again on the Personal Assistant page.</string>
+    <string name="onboarding_connect_more">The prompt is a short text for any AI assistant. You paste it once. It tells the assistant where to read its full instructions online. The app keeps them up to date. It does not contain the key, so it can go in a normal chat.\n\nYour assistant will then ask for the key. Put it in the assistant\'s secret storage (a secure or secret settings field), not in a normal chat. Anyone who has the key can see your packages and send requests until you replace it.\n\nYour packages are uploaded already, so you can also do this later: both can be copied again on the Personal Assistant page.</string>
 
     <string name="onboarding_done_title">All set</string>
     <string name="onboarding_done_line">Try asking your assistant:</string>
@@ -107,7 +108,7 @@
     <string name="assistant_connected">Connected</string>
     <string name="assistant_connected_body">It reads your packages with its key. A summary is uploaded at every refresh.</string>
     <string name="assistant_not_connected">No assistant connected</string>
-    <string name="assistant_not_connected_body">Nothing is uploaded. Connecting creates a key for your assistant that opens your packages and nobody else\'s.</string>
+    <string name="assistant_not_connected_body">No assistant can read your packages. Connecting creates a key for your assistant that opens your packages and nobody else\'s.</string>
     <string name="assistant_connect">Connect your assistant</string>
     <string name="assistant_continue_setup">Continue setup</string>
     <string name="assistant_section_account">Your account</string>
@@ -118,12 +119,12 @@
     <string name="assistant_user_id">Your user ID</string>
     <string name="assistant_section_sync">Sync</string>
     <string name="assistant_sync_description">The summary is uploaded every time your packages refresh, including the hourly background refresh, and shortly after you change a package. This goes on until you disconnect.</string>
-    <string name="assistant_sync_off">Nothing is uploaded while no assistant is connected.</string>
-    <string name="assistant_leftover_body">An earlier version of the app uploaded a summary of your packages. Nothing is uploaded any more, but that data is still in the cloud.</string>
+    <string name="assistant_sync_off">No assistant is connected, so there is no summary to upload.</string>
+    <string name="assistant_leftover_body">An earlier version of the app uploaded a summary of your packages for an assistant. It is not updated any more, but it is still in the cloud.</string>
     <string name="assistant_leftover_review">Review</string>
     <string name="assistant_leftover_delete">Delete uploaded data</string>
     <string name="assistant_leftover_delete_question">Delete uploaded data?</string>
-    <string name="assistant_leftover_delete_body">Deletes the summary and everything else this app stored in the cloud for you. Your packages stay on this phone. This cannot be undone.</string>
+    <string name="assistant_leftover_delete_body">Deletes the summary, your backup and everything else this app stored in the cloud for you, and turns the backup off. Your packages stay on this phone. This cannot be undone.</string>
     <string name="assistant_leftover_delete_confirm">Delete</string>
     <string name="assistant_last_synced">Last synced: %1$s</string>
     <string name="assistant_never">never</string>
@@ -163,6 +164,7 @@
     <string name="assistant_reason_duplicate">it is already in your list</string>
     <string name="assistant_reason_declined">you declined it</string>
     <string name="assistant_reason_tracking_locked">the tracking number of an AliExpress package cannot be changed</string>
+    <string name="assistant_reason_price_locked">it already has a price from AliExpress or from you</string>
     <string name="assistant_reason_received">you already received it</string>
     <string name="assistant_reason_nothing">nothing would change</string>
     <string name="assistant_reason_unknown_package">no such package</string>
@@ -181,13 +183,34 @@
     <string name="assistant_replace_key_body">The current key stops working at once. Your assistant can do nothing until you give it the new key. Requests it already sent are handled first where possible; the rest are deleted.</string>
     <string name="assistant_disconnect">Disconnect assistant</string>
     <string name="assistant_disconnect_question">Disconnect assistant?</string>
-    <string name="assistant_disconnect_body">Its key stops working at once, the requests it left are deleted, and uploading stops. The summary already in the cloud is kept unless you delete it. To use an assistant again you create a new key and give it to your assistant.</string>
+    <string name="assistant_disconnect_body">Its key stops working at once, the requests it left are deleted, and its summary is no longer updated. What is already in the cloud is kept unless you delete it. To use an assistant again you create a new key and give it to your assistant.</string>
     <string name="assistant_disconnect_confirm">Disconnect</string>
     <string name="assistant_sign_out_question">Sign out?</string>
-    <string name="assistant_stop_body">Your packages stay on this phone. Uploading stops, and the copy already in the cloud is kept unless you delete it.</string>
+    <string name="assistant_stop_body">Your packages stay on this phone. They are no longer backed up. The backup already online is kept unless you delete it.</string>
     <string name="assistant_delete_data">Also delete my uploaded data</string>
-    <string name="assistant_delete_data_warning">Deletes the summary and the assistant\'s requests, and disconnects your assistant. This cannot be undone.</string>
+    <string name="assistant_delete_data_warning">Deletes your backup, the summary and the assistant\'s requests, disconnects your assistant and turns the backup off. Your statistics would not come back after a reinstall. This cannot be undone.</string>
     <string name="assistant_prompt_copy">Copy prompt for your assistant</string>
     <string name="assistant_prompt_copied">Copied the prompt</string>
-    <string name="assistant_prompt_note">The instructions your assistant works from. They do not contain the key, and they stay the same when you change what it may do.</string>
+    <string name="assistant_prompt_note">Paste it to your assistant once. It then reads its full instructions online and updates them by itself, also after an app update. It does not contain the key.</string>
+    <!-- Google sign-in page and backup -->
+    <string name="sign_in_menu">Sign in with Google</string>
+    <string name="sign_in_title">Why sign in?</string>
+    <string name="sign_in_keep_title">Keep your statistics</string>
+    <string name="sign_in_keep_body">Your packages and statistics come back when you reinstall the app or change phones.</string>
+    <string name="sign_in_assistant_title">Use an AI assistant</string>
+    <string name="sign_in_assistant_body">You can connect your own AI assistant. It can answer questions about your packages and add new ones for you.</string>
+    <string name="sign_in_saved_title">What is saved online</string>
+    <string name="sign_in_saved_body">Once you sign in, your packages are saved online in your own account: names, shops, prices, tracking numbers, tracking history and dates. Photos stay on this phone. Other users can\'t see your packages, and an assistant only if you connect one.\n\nYou can turn the backup off or delete it at any time, on the Personal Assistant page under your account.</string>
+    <string name="sign_in_done_title">You\'re signed in</string>
+    <string name="sign_in_done_body">Your packages and statistics are now backed up.</string>
+    <plurals name="sign_in_restored">
+        <item quantity="one">%1$d package came back from your backup. New ones are backed up too.</item>
+        <item quantity="other">%1$d packages came back from your backup. New ones are backed up too.</item>
+    </plurals>
+    <string name="sign_in_backup_unread">Your backup couldn\'t be read right now. The app tries again at the next refresh.</string>
+    <string name="backup_section">Backup</string>
+    <string name="backup_title">Back up my packages</string>
+    <string name="backup_body">Saves your packages online, so they and your statistics come back after a reinstall. Photos are not saved.</string>
+    <string name="backup_body_off">Off. A backup already online is kept. To delete it, sign out and choose to delete your data.</string>
+    <string name="backup_last">Last backup: %1$s</string>
 </resources>

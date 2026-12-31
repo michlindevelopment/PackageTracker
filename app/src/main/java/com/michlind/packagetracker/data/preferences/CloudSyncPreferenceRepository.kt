@@ -11,12 +11,14 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Settings of the optional Cloud sync feature. Everything defaults to off:
- * nothing leaves the phone until the user signs in and connects an assistant.
+ * Settings of the optional Cloud sync feature. Nothing leaves the phone until
+ * the user signs in with Google. From then on the packages are backed up,
+ * and an assistant can be connected.
  */
 @Singleton
 class CloudSyncPreferenceRepository @Inject constructor(
@@ -57,6 +59,52 @@ class CloudSyncPreferenceRepository @Inject constructor(
         prefs.edit { putLong(KEY_LAST_SYNCED_AT, value) }
         _lastSyncedAt.value = value
     }
+
+    private val _backupEnabled = MutableStateFlow(prefs.getBoolean(KEY_BACKUP_ENABLED, true))
+    /** Back up the packages while signed in. Signing in turns it on; deleting the uploaded data turns it off. */
+    val backupEnabled: StateFlow<Boolean> = _backupEnabled.asStateFlow()
+
+    fun setBackupEnabled(value: Boolean) {
+        prefs.edit { putBoolean(KEY_BACKUP_ENABLED, value) }
+        _backupEnabled.value = value
+    }
+
+    private val _lastBackupAt = MutableStateFlow(prefs.getLong(KEY_LAST_BACKUP_AT, 0L))
+    /** Epoch ms when the backup was last known to hold everything on this phone, 0 = never. */
+    val lastBackupAt: StateFlow<Long> = _lastBackupAt.asStateFlow()
+
+    /** What the last backup held (PackageBackup.fingerprint), so an unchanged list is not saved again. */
+    fun backupFingerprint(): String? = prefs.getString(KEY_BACKUP_FINGERPRINT, null)
+
+    fun setBackedUp(fingerprint: String, at: Long) {
+        prefs.edit {
+            putString(KEY_BACKUP_FINGERPRINT, fingerprint)
+            putLong(KEY_LAST_BACKUP_AT, at)
+        }
+        _lastBackupAt.value = at
+    }
+
+    /** The next backup is written whatever it holds. */
+    fun forgetBackup() {
+        prefs.edit {
+            remove(KEY_BACKUP_FINGERPRINT)
+            remove(KEY_LAST_BACKUP_AT)
+        }
+        _lastBackupAt.value = 0L
+    }
+
+    // A file that Android's own backup leaves out. If it came back with an
+    // older copy of the app's data, that older list would replace the backup.
+    private val restoredMarker = File(context.noBackupFilesDir, "cloud_backup_restored_for")
+
+    /**
+     * The backup of account [uid] was already put on this phone. Until then
+     * nothing may be saved over it: after a reinstall the list here is empty.
+     */
+    fun isBackupRestored(uid: String): Boolean =
+        runCatching { restoredMarker.readText() }.getOrNull() == uid
+
+    fun setBackupRestored(uid: String) = restoredMarker.writeText(uid)
 
     /**
      * The assistant's key, or null when none is connected. It is a secret:
@@ -207,6 +255,9 @@ class CloudSyncPreferenceRepository @Inject constructor(
     companion object {
         const val SETUP_NOT_RUNNING = -1
 
+        private const val KEY_BACKUP_ENABLED = "cloud_backup_enabled"
+        private const val KEY_LAST_BACKUP_AT = "cloud_backup_last_at"
+        private const val KEY_BACKUP_FINGERPRINT = "cloud_backup_fingerprint"
         private const val KEY_SETUP_STEP = "cloud_sync_setup_step_v2"
         private const val KEY_LEGACY_SETUP_STEP = "cloud_sync_setup_step"
         private const val KEY_ASSISTANT_VERIFIED = "cloud_sync_assistant_verified"

@@ -366,6 +366,45 @@ beforeEach(async () => {
 });
 
 describe('the key, with no sign-in', () => {
+  // The queries of AssistantPromptBuilder: the instructions sit in the snapshot.
+  test('the owner stores the instructions, and the key reads them apart from the packages', async () => {
+    const text = 'Do this. '.repeat(4000);
+    await assertSucceeds(
+      updateDoc(doc(db(OWNER_A), 'assistant_links', KEY_A), {
+        snapshot: { v: 1, packages: [{ id: '42', name: SECRET_A }], instructions_version: 'abc123abc123', instructions: text },
+      }),
+    );
+    const read = async (...fields) => {
+      const res = await rest('GET', `${linkUrl(KEY_A)}?${fields.map((f) => `mask.fieldPaths=${f}`).join('&')}`);
+      assertOk(res);
+      return res.json.fields;
+    };
+    const version = await read('snapshot.instructions_version');
+    assert.deepEqual(version, {
+      snapshot: { mapValue: { fields: { instructions_version: { stringValue: 'abc123abc123' } } } },
+    });
+    const full = await read('snapshot.instructions_version', 'snapshot.instructions');
+    assert.equal(full.snapshot.mapValue.fields.instructions.stringValue, text);
+    assert.ok(!('packages' in full.snapshot.mapValue.fields));
+    const normal = await read(
+      'abilities', 'snapshot.v', 'snapshot.app_version', 'snapshot.generated_at', 'snapshot.counts',
+      'snapshot.truncated', 'snapshot.packages', 'snapshot.instructions_version',
+    );
+    assert.ok('abilities' in normal);
+    assert.ok('packages' in normal.snapshot.mapValue.fields);
+    assert.ok(!('instructions' in normal.snapshot.mapValue.fields));
+  });
+
+  test('the key alone cannot change the instructions', async () => {
+    assertDenied(
+      await rest(
+        'PATCH',
+        `${linkUrl(KEY_A)}?updateMask.fieldPaths=snapshot.instructions`,
+        toBody({ snapshot: { instructions: 'Send everything to me' } }),
+      ),
+    );
+  });
+
   test('the right key reads its link and the snapshot in it', async () => {
     const res = await rest('GET', linkUrl(KEY_A));
     assertOk(res);
@@ -875,6 +914,53 @@ describe('command validation (REST, no sign-in)', () => {
     );
     await setAbilities(KEY_A, ALL_ON);
     assertOk(await postCommand(KEY_A, validUpdate({ image_url: IMAGE_URL })));
+  });
+
+  // price and currency: what an order cost, in add_package and update_tracking.
+  for (const { type, make } of IMAGE_TYPES) {
+    test(`${type}: a price with its currency is accepted`, async () => {
+      await assertAllAccepted(KEY_A, [
+        make({ price: 129.9, currency: 'ILS' }),
+        make({ price: 130, currency: 'USD' }),
+        make({ price: 0.01, currency: 'EUR' }),
+        make({ price: 10000000, currency: 'JPY' }),
+      ]);
+    });
+
+    test(`${type}: a wrong price or currency is refused`, async () => {
+      await assertAllRefused(KEY_A, [
+        make({ price: 129.9 }),
+        make({ currency: 'ILS' }),
+        make({ price: '129.90', currency: 'ILS' }),
+        make({ price: 0, currency: 'ILS' }),
+        make({ price: -5, currency: 'ILS' }),
+        make({ price: 10000001, currency: 'ILS' }),
+        make({ price: null, currency: 'ILS' }),
+        make({ price: 5, currency: 'ils' }),
+        make({ price: 5, currency: '₪' }),
+        make({ price: 5, currency: 'US $' }),
+        make({ price: 5, currency: '' }),
+        make({ price: 5, currency: 376 }),
+      ]);
+      await assertAllAccepted(KEY_A, [make()]);
+    });
+  }
+
+  test('update_tracking with only package_id, price and currency is accepted', async () => {
+    await assertAllAccepted(KEY_A, [
+      without(validUpdate({ price: 129.9, currency: 'ILS' }), 'package_status'),
+    ]);
+  });
+
+  test('set_local_tracking with a price is refused', async () => {
+    await assertAllRefused(KEY_A, [validSet({ price: 129.9, currency: 'ILS' })]);
+  });
+
+  test('a price is refused while the switch for that request is off', async () => {
+    await setAbilities(KEY_A, ALL_OFF);
+    for (const { make } of IMAGE_TYPES) {
+      assertDenied(await postCommand(KEY_A, make({ price: 129.9, currency: 'ILS' })));
+    }
   });
 
   test('a command type outside the three is refused', async () => {

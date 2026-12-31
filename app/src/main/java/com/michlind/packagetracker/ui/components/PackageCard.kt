@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.michlind.packagetracker.domain.model.TrackedPackage
+import com.michlind.packagetracker.domain.model.mark
 import com.michlind.packagetracker.util.DateUtils
 import androidx.compose.material3.Icon
 
@@ -111,7 +112,8 @@ fun PackageCard(
                     placeholderTint = statusColor.copy(alpha = 0.7f),
                     placeholderSize = 38.dp,
                     contentDescription = "Package photo",
-                    markSize = 22.dp
+                    markSize = 22.dp,
+                    shopMark = false
                 )
             }
 
@@ -138,16 +140,7 @@ fun PackageCard(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                pkg.lastEvent?.let { event ->
-                    Text(
-                        text = event.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        lineHeight = 18.sp
-                    )
-                }
+                StoreOrStatusLine(pkg.mark, pkg.lastEvent?.description)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

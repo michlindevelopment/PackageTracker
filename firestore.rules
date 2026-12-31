@@ -127,6 +127,16 @@ service cloud.firestore {
         || (isText(data.image_url, 12, 1000) && data.image_url.matches('^https://.*'));
     }
 
+    // Both absent, or both there: a number above 0 (at most 10 million) and a
+    // three-letter currency code in capitals. The phone checks that the
+    // currency exists.
+    function optionalPrice(data) {
+      return (!('price' in data) && !('currency' in data))
+        || (data.keys().hasAll(['price', 'currency'])
+          && data.price is number && data.price > 0 && data.price <= 10000000
+          && data.currency is string && data.currency.matches('^[A-Z]{3}$'));
+    }
+
     // The tracking details add_package and update_tracking have in common.
     function hasValidTrackingDetails(data) {
       return optionalTrackingNumber(data, 'tracking')
@@ -171,8 +181,8 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'type', 'request_id', 'name', 'source_key', 'tracking',
           'local_tracking', 'order_id', 'store', 'courier', 'package_status',
-          'event_text', 'event_at', 'eta', 'image_url', 'note', 'created_at',
-          'status'
+          'event_text', 'event_at', 'eta', 'image_url', 'price', 'currency',
+          'note', 'created_at', 'status'
         ])
         && data.keys().hasAll(['name', 'source_key'])
         && isText(data.name, 1, 120)
@@ -180,23 +190,25 @@ service cloud.firestore {
         && optionalText(data, 'order_id', 1, 60)
         && optionalText(data, 'store', 1, 60)
         && optionalImageUrl(data)
+        && optionalPrice(data)
         && hasValidTrackingDetails(data);
     }
 
     // update_tracking: newer tracking details for a package the phone already
-    // has. It must change something (a new picture alone counts), and an
+    // has. It must change something (a new picture or a price alone counts), and an
     // event text needs its time.
     function isValidUpdateTracking(data) {
       return data.keys().hasOnly([
           'type', 'request_id', 'package_id', 'tracking', 'local_tracking',
           'courier', 'package_status', 'event_text', 'event_at', 'eta',
-          'image_url', 'note', 'created_at', 'status'
+          'image_url', 'price', 'currency', 'note', 'created_at', 'status'
         ])
         && data.keys().hasAll(['package_id'])
         && isText(data.package_id, 1, 18)
-        && data.keys().hasAny(['tracking', 'local_tracking', 'courier', 'package_status', 'event_text', 'eta', 'image_url'])
+        && data.keys().hasAny(['tracking', 'local_tracking', 'courier', 'package_status', 'event_text', 'eta', 'image_url', 'price'])
         && (!('event_text' in data) || 'event_at' in data)
         && optionalImageUrl(data)
+        && optionalPrice(data)
         && hasValidTrackingDetails(data);
     }
 

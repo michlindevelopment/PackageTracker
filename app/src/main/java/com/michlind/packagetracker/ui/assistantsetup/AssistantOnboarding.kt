@@ -96,8 +96,14 @@ data class OnboardingUi(
     val leftoverData: Boolean = false,
     val migrated: Boolean = false,
     /** "See the introduction again": the pages are only shown, nothing is created or changed. */
-    val preview: Boolean = false
-)
+    val preview: Boolean = false,
+    /** Signed in before the setup was opened: it has no sign-in page. */
+    val signInSkipped: Boolean = false
+) {
+    val previous: AssistantSetupStep? get() = step.previous(signInSkipped)
+    val page: Int get() = if (signInSkipped) step.page - 1 else step.page
+    val pageCount: Int get() = if (signInSkipped) AssistantSetupStep.pageCount - 1 else AssistantSetupStep.pageCount
+}
 
 class OnboardingActions(
     val onClose: () -> Unit,
@@ -271,7 +277,7 @@ private fun TopRow(ui: OnboardingUi, actions: OnboardingActions) {
             .height(56.dp)
             .padding(horizontal = 4.dp)
     ) {
-        val canGoBack = ui.step.previous() != null
+        val canGoBack = ui.previous != null
         IconButton(
             onClick = if (canGoBack) actions.onBack else actions.onClose,
             enabled = !ui.busy || !canGoBack,
@@ -283,7 +289,7 @@ private fun TopRow(ui: OnboardingUi, actions: OnboardingActions) {
                 Icon(Icons.Default.Close, contentDescription = stringResource(R.string.assistant_setup_close))
             }
         }
-        val page = stringResource(R.string.onboarding_page, ui.step.page + 1, AssistantSetupStep.pageCount)
+        val page = stringResource(R.string.onboarding_page, ui.page + 1, ui.pageCount)
         Row(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -291,8 +297,8 @@ private fun TopRow(ui: OnboardingUi, actions: OnboardingActions) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            repeat(AssistantSetupStep.pageCount) { index ->
-                val current = index == ui.step.page
+            repeat(ui.pageCount) { index ->
+                val current = index == ui.page
                 Box(
                     Modifier
                         .size(width = if (current) 22.dp else 8.dp, height = 8.dp)
@@ -355,7 +361,7 @@ private fun BottomButtons(ui: OnboardingUi, actions: OnboardingActions) {
 }
 
 @Composable
-private fun MainButton(label: Int, enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
+internal fun MainButton(label: Int, enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         enabled = enabled,
@@ -379,7 +385,7 @@ private fun QuietButton(label: Int, onClick: () -> Unit) {
 
 /** Google's standard sign-in button: neutral surface, thin outline, the "G" and the fixed wording. */
 @Composable
-private fun GoogleButton(enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
+internal fun GoogleButton(enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
     val dark = isSystemInDarkTheme()
     Surface(
         onClick = onClick,

@@ -94,6 +94,10 @@ class AssistantSetupViewModel @Inject constructor(
     private val _step = MutableStateFlow<AssistantSetupStep?>(null)
     val step: StateFlow<AssistantSetupStep?> = _step.asStateFlow()
 
+    private val _signInSkipped = MutableStateFlow(false)
+    /** The user was signed in already when the setup was opened, so it starts at the second page. */
+    val signInSkipped: StateFlow<Boolean> = _signInSkipped.asStateFlow()
+
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
@@ -118,7 +122,8 @@ class AssistantSetupViewModel @Inject constructor(
         viewModelScope.launch {
             cloudSync.refreshAccount()
             val saved = AssistantSetupStep.fromSaved(prefs.setupStep.value)
-            moveTo(currentProgress().resumeAt(saved))
+            _signInSkipped.value = currentProgress().signedIn
+            moveTo(currentProgress().openAt(saved))
             // Closed during the wait: check again. The link is there already.
             if (_step.value == AssistantSetupStep.PREPARING) prepare()
             // Signed out or disconnected while the setup is open (from
@@ -129,7 +134,12 @@ class AssistantSetupViewModel @Inject constructor(
                 // While the link is being made the wait is ahead of what is done; leave it alone.
                 if (current == AssistantSetupStep.PREPARING && prepareJob?.isActive == true && !now.verified) return@collect
                 val allowed = now.resumeAt(current)
-                if (allowed != current) moveTo(allowed)
+                if (allowed == current) return@collect
+                // Signed out: the sign-in page is needed after all.
+                if (allowed == AssistantSetupStep.WELCOME) _signInSkipped.value = false
+                // A finished setup is not started again by this.
+                if (prefs.setupStep.value == CloudSyncPreferenceRepository.SETUP_NOT_RUNNING) _step.value = allowed
+                else moveTo(allowed)
             }
         }
     }
@@ -182,7 +192,7 @@ class AssistantSetupViewModel @Inject constructor(
 
     fun back() {
         if (_busy.value) return
-        val target = _step.value?.previous() ?: return
+        val target = _step.value?.previous(_signInSkipped.value) ?: return
         prepareJob?.cancel()
         _problem.value = null
         moveTo(target)
@@ -234,8 +244,10 @@ class AssistantSetupViewModel @Inject constructor(
     /** The last screen was read: the setup is over. */
     private fun finish() {
         // A later setup (after a disconnect) starts from the top again.
-        _step.value = AssistantSetupStep.WELCOME
         prefs.setSetupStep(CloudSyncPreferenceRepository.SETUP_NOT_RUNNING)
+        val now = currentProgress()
+        _signInSkipped.value = now.signedIn
+        _step.value = now.openAt(AssistantSetupStep.WELCOME)
     }
 
     /**
@@ -257,7 +269,11 @@ class AssistantSetupViewModel @Inject constructor(
         _busy.value = true
         viewModelScope.launch {
             cloudSync.signIn(activityContext)
-                .onSuccess { if (_step.value == AssistantSetupStep.WELCOME) moveTo(currentProgress().resumeAt(AssistantSetupStep.PERMISSIONS)) }
+                .onSuccess {
+                    if (_step.value == AssistantSetupStep.WELCOME) {
+                        moveTo(currentProgress().resumeAt(AssistantSetupStep.PERMISSIONS))
+                    }
+                }
                 .onFailure { e ->
                     if (e !is CancellationException) {
                         _message.value = "Sign-in failed: ${AssistantKey.scrub(e.message ?: "unknown error")}"

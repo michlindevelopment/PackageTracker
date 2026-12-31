@@ -60,20 +60,22 @@ class AssistantCommandValidatorTest {
     private fun add(
         text: Map<String, String> = emptyMap(),
         times: Map<String, Long> = emptyMap(),
-        without: Set<String> = emptySet()
+        without: Set<String> = emptySet(),
+        numbers: Map<String, Double> = emptyMap()
     ) = CloudCommand(
         id = "c1", type = "add_package", packageId = null, value = null,
         text = (mapOf("name" to "Wireless headphones", "source_key" to "shop:112-1") + text) - without,
-        times = times
+        times = times, numbers = numbers
     )
 
     private fun update(
         packageId: String? = "2",
         text: Map<String, String> = mapOf("package_status" to "OUT_FOR_DELIVERY"),
         times: Map<String, Long> = emptyMap(),
+        numbers: Map<String, Double> = emptyMap()
     ) = CloudCommand(
         id = "c2", type = "update_tracking", packageId = packageId, value = null,
-        text = text, times = times
+        text = text, times = times, numbers = numbers
     )
 
     private fun validate(command: CloudCommand, context: AssistantContext = context()) =
@@ -364,7 +366,8 @@ class AssistantCommandValidatorTest {
         val request = AddPackageRequest(
             name = "Wireless headphones", sourceKey = "shop:112-1", tracking = "LX123456789DE",
             localTracking = "IL-99999999", orderId = "112-1", store = "Example Shop", courier = "Example Post",
-            status = PackageStatus.SHIPPED, eventText = "Handed over", eventAtMs = now - day, etaMs = now + day
+            status = PackageStatus.SHIPPED, eventText = "Handed over", eventAtMs = now - day, etaMs = now + day,
+            price = AssistantPrice(129.9, "ILS")
         )
         assertEquals(request, AddPackageRequest.fromFields(request.toFields()))
         val minimal = AddPackageRequest(name = "Cable", sourceKey = "shop:1")
@@ -434,6 +437,56 @@ class AssistantCommandValidatorTest {
     fun `a picture alone is a change`() {
         val decision = validate(update(text = mapOf("image_url" to "https://cdn.shop.com/p/1.jpg")))
         assertTrue(decision is AssistantDecision.Update)
+    }
+
+    // --- price --------------------------------------------------------------
+
+    private fun price(amount: Double) = mapOf("price" to amount)
+    private val ils = mapOf("currency" to "ILS")
+
+    @Test
+    fun `a price travels with an add and with an update`() {
+        val added = validate(add(text = ils, numbers = price(129.904))) as AssistantDecision.Add
+        assertEquals(AssistantPrice(129.9, "ILS"), added.request.price)
+        // By itself it is a change.
+        val updated = validate(update(text = ils, numbers = price(50.0))) as AssistantDecision.Update
+        assertEquals(AssistantPrice(50.0, "ILS"), updated.request.price)
+        assertNull(updated.request.status)
+    }
+
+    @Test
+    fun `a price needs a sensible amount and a real currency`() {
+        for (bad in listOf(0.0, 0.001, -1.0, 10_000_001.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertRejected("invalid_price", validate(add(text = ils, numbers = price(bad))))
+        }
+        assertRejected("invalid_price", validate(add(text = ils)))
+        // Sent as text.
+        assertRejected("invalid_price", validate(add(text = ils + ("price" to "129.90"))))
+        assertRejected("invalid_price", validate(add(text = mapOf("price" to "129.90"))))
+        for (bad in listOf("ils", "NIS", "₪", "")) {
+            assertRejected("invalid_currency", validate(add(text = mapOf("currency" to bad), numbers = price(5.0))))
+        }
+        assertRejected("invalid_currency", validate(update(text = emptyMap(), numbers = price(5.0))))
+    }
+
+    @Test
+    fun `only a missing price or the assistant's own is changed`() {
+        val priced = packages.map { it.copy(priceAmount = 20.0, priceCurrency = "₪") }
+        val context = context().copy(packages = priced)
+        fun send(id: String, amount: Double) = validate(update(id, text = ils, numbers = price(amount)), context)
+        assertRejected("price_locked", send("1", 30.0))
+        assertRejected("price_locked", send("2", 30.0))
+        assertTrue(send("4", 30.0) is AssistantDecision.Update)
+        assertRejected("nothing_to_change", send("2", 20.0))
+        // AliExpress without a price takes one.
+        assertTrue(validate(update("1", text = ils, numbers = price(30.0))) is AssistantDecision.Update)
+    }
+
+    @Test
+    fun `a received package takes a price and nothing else`() {
+        assertTrue(validate(update("3", text = ils, numbers = price(30.0))) is AssistantDecision.Update)
+        assertRejected("package_received", validate(update("3", text = ils + ("package_status" to "DELIVERED"), numbers = price(30.0))))
+        assertRejected("package_received", validate(update("3", text = ils + ("image_url" to "https://a.example/b.jpg"), numbers = price(30.0))))
     }
 
     @Test

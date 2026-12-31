@@ -53,9 +53,34 @@ signed in but has no assistant reaches the account through "Account" at the
 top of the setup.
 
 There is no "Sync my packages" switch and no "Sync now" button. Connected (an
-assistant's key exists) means syncing; signed in with no assistant uploads
-nothing. The decision is `CloudSyncPolicy.shouldUpload` (pure Kotlin, unit
-tested).
+assistant's key exists) means the snapshot is uploaded; signed in with no
+assistant uploads only the backup (below). The decisions are
+`CloudSyncPolicy.shouldUpload` and `shouldBackUp` (pure Kotlin, unit tested).
+
+### Sign-in and backup
+
+While signed out the side menu shows "Sign in with Google". It opens a page
+(`ui/signin`) that says why and what is saved online. Someone who is signed in
+is not shown the sign-in page of the assistant setup.
+
+Signed in, all packages are backed up, received ones included, so the list and
+the statistics survive a reinstall. It needs no assistant. `PackageBackup` makes
+the data; `CloudSyncManager.backUp` runs before every snapshot upload and
+writes only when something other than the time of the last lookup changed.
+
+- Restore comes first. The backup is read once per install and account, at
+  sign-in; `noBackupFilesDir/cloud_backup_restored_for` records it. Until that
+  worked nothing is written over the backup, and an empty list never is.
+- Restoring merges. A package that is on the phone already (same order, or same
+  name and tracking number when added by hand) keeps its values and gets only
+  what it lacks; the others are added.
+- A backup from a newer app version, or a damaged one, is an error and is left alone.
+- Photos are not saved. An AliExpress sync fetches them again for the orders it lists.
+- Two phones on one account share one backup: the last one that changed
+  something wins, after having merged the other's packages once.
+- "Back up my packages" is on the Personal Assistant page, under the account.
+  Signing in turns it on. "Also delete my uploaded data" deletes the backup and
+  turns it off, or the next refresh would upload it again.
 
 Cloud sync is part of the app's own refresh: pull to refresh and the sync
 button on the home screen, the sync when the app is opened, and the hourly
@@ -66,7 +91,7 @@ background refresh. One refresh does, in this order:
    assistant's pending requests, so the lookup that follows covers packages it
    just added;
 2. the tracking refresh itself;
-3. `CloudSyncManager.afterRefresh()`: uploads a fresh snapshot, to the
+3. `CloudSyncManager.afterRefresh()`: backs up, then uploads a fresh snapshot, to the
    owner's own document and into the assistant's link document, changed or
    not;
 4. still in `afterRefresh()`: fetches the pictures the requests asked for.
@@ -93,7 +118,7 @@ failed. Failures are logged and shown only on the Personal Assistant page
 "Disconnect assistant" and signing out stop uploads. Both ask first and offer
 "Also delete my uploaded data", unticked. That empties the assistant's link
 first (so the key is dead at once), then deletes its requests, the link, the
-snapshot, any requests left from the old model and the sharing document, and
+snapshot, the backup, any requests left from the old model and the sharing document, and
 disconnects the assistant. Without it the owner's own copy of the snapshot
 stays in the cloud, where only the owner can read it.
 
@@ -102,7 +127,7 @@ stays in the cloud, where only the owner can read it.
 Earlier versions had that switch, and it uploaded the owner's own copy of the
 snapshot with no assistant connected. The stored value is still read, for one
 thing only (`CloudSyncPolicy.hasLeftoverData`): switch was on, signed in, no
-assistant. Such a phone uploads nothing any more, and the Personal Assistant
+assistant. Such a phone no longer updates that snapshot, and the Personal Assistant
 page says that the data uploaded earlier is still in the cloud and offers
 "Delete uploaded data". The stored value is cleared after that deletion, or
 once an assistant is connected. A phone that had the switch off but has an
@@ -186,8 +211,8 @@ What happens underneath:
 3. Uploading starts here. From then on each sync writes the snapshot into the
    owner's own document and into the link document, in one batch.
 4. The app hands over two things, kept apart on purpose:
-   - "Copy prompt": ready-made instructions (see "The prompt" below). They do
-     not hold the key, so they can be pasted into a chat.
+   - "Copy prompt": a short text that leads to the full instructions (see "The
+     prompt" below). It does not hold the key, so it can be pasted into a chat.
    - "Copy key": the key, copied by itself and marked as sensitive on the
      clipboard, with a line telling the owner to put it in the assistant's
      secret storage and not in a normal chat, and that anyone who has the key
@@ -249,17 +274,34 @@ Email/Password sign-in method can be switched off in the Firebase console.
 
 ## The prompt
 
-`AssistantPromptBuilder` (pure Kotlin, unit tested) writes the instructions the
-owner pastes to their assistant, in English, from the project ID alone. It
-names no product and works for any AI assistant. It is never given the key:
+`AssistantPromptBuilder` (pure Kotlin, unit tested) writes two texts, in
+English, from the project ID alone:
+
+- `setupText`: a few lines, pasted once. Only where the instructions are and
+  where the key goes. Anything an assistant needs after the first read belongs
+  in the instructions.
+- `instructions`: everything else. Each upload writes it into the link
+  document's snapshot as `instructions`, with `instructions_version` (made from
+  a hash of the text, so there is no number to raise by hand; the text names it too). An app update
+  therefore reaches the assistant with the first upload after it. They match
+  the version of the app that wrote them; with two phones on different versions
+  the last upload wins.
+
+The security rules need nothing for this: they only ask for `snapshot` to be a
+map. The key alone can read the instructions but never change them. The long
+text is not loaded on a normal read, because the addresses in both texts name
+the fields they want (`mask.fieldPaths`). A new field in the snapshot must be
+added to `READ_FIELDS`; a unit test checks that.
+
+The builder names no product and works for any AI assistant. It is never given the key:
 the text shows `{KEY}` where the key goes, and a unit test asserts that
 nothing of the shape of a key is in it.
 
-The text is the same whatever is switched on. What the assistant may do is in
+The instructions are the same whatever is switched on. What the assistant may do is in
 the link document it reads (`abilities`), so it works from live values and
-the owner never has to paste an updated prompt after flipping a switch.
+the owner never has to do anything after flipping a switch.
 
-Sections: a self-check (one host, `firestore.googleapis.com`, no sign-in; if
+Sections of the instructions: a self-check (one host, `firestore.googleapis.com`, no sign-in; if
 the assistant cannot call it, it must say so and stop, and not invent data);
 the key (ask the owner for it only when there is none yet: a pasted newer
 prompt is an update and the old key stays; keep it in secret storage, it is one path
@@ -343,6 +385,18 @@ Each package. Fields that are empty are left out.
 Included: every package that is not received, plus packages received in the
 last 14 days. Never included: photos, the full timeline, the raw carrier response.
 
+### `users/{uid}/snapshot/backup`
+
+The backup (see "Sign-in and backup"). Only the phone reads it; an assistant's
+key does not open it.
+
+| Field | Type | Notes |
+|---|---|---|
+| `data` | bytes | Zipped JSON: `v` (`1`) and `packages`. At most 900 KB; when it would be larger, received packages keep only their first and last event |
+| `count` | number | Packages in it |
+| `app_version` | string | |
+| `saved_at` | timestamp | |
+
 ### `users/{uid}/access/sharing`
 
 Read and written only by the owner. It is how a second phone finds the key:
@@ -365,7 +419,7 @@ The one document the assistant can read. Its id is the key.
 | `owner` | string | the owner's uid; never changes |
 | `abilities` | map | always exactly `can_set_local_tracking`, `can_add_package`, `can_update_tracking`, `ask_before_adding`, each true or false |
 | `created_at` | timestamp | never changes |
-| `snapshot` | map | the same content as `users/{uid}/snapshot/current`; absent until the first upload |
+| `snapshot` | map | the same content as `users/{uid}/snapshot/current`, plus `instructions` and `instructions_version` (text, see "The prompt"); absent until the first upload |
 
 Whoever holds the key also sees `owner`, a uid that opens nothing by itself.
 
@@ -391,6 +445,7 @@ is no `created_by`: the sender is whoever holds the key.
 | `event_text` | optional | up to 200 characters |
 | `event_at`, `eta` | optional | timestamps |
 | `image_url` | optional | 12 to 1000 characters, starting with `https://`: a picture of the product. The rules check no more than this; the phone checks the rest (see below) |
+| `price`, `currency` | optional, only together | a number above 0, at most 10 million, and a three-letter code in capitals (`ILS`): what was paid for the order. The phone rounds to two decimals and checks that the currency exists |
 
 The prompt offers only `ORDER_PLACED`, `IN_TRANSIT`, `OUT_FOR_DELIVERY`,
 `AWAITING_PICKUP`, `DELIVERED` and `EXCEPTION`, and tells the assistant to leave
@@ -398,7 +453,7 @@ The prompt offers only `ORDER_PLACED`, `IN_TRANSIT`, `OUT_FOR_DELIVERY`,
 
 `update_tracking`: `package_id` (required) and at least one of `tracking`,
 `local_tracking`, `courier`, `package_status`, `event_text` (needs `event_at`),
-`eta`, `image_url`.
+`eta`, `image_url`, `price` (with `currency`).
 
 The package's status is called `package_status` because `status` is the
 request's own state.
@@ -415,10 +470,11 @@ The phone writes the result back to the same document:
 Reject reasons: `unknown_type`, `sender_not_allowed` (no assistant is
 connected, or that ability is switched off), `invalid_package_id`,
 `unknown_package`, `invalid_value`, `duplicate`, `declined` (the owner said no in
-the approval list), `tracking_locked`, `package_received`, `nothing_to_change`,
+the approval list), `tracking_locked`, `price_locked`, `package_received`, `nothing_to_change`,
 and one per field: `invalid_name`, `invalid_source_key`, `invalid_tracking`,
 `invalid_local_tracking`, `invalid_order_id`, `invalid_store`, `invalid_courier`,
-`invalid_status`, `invalid_event_text`, `invalid_event_at`, `invalid_eta`.
+`invalid_status`, `invalid_event_text`, `invalid_event_at`, `invalid_eta`,
+`invalid_price`, `invalid_currency`.
 
 What the phone does on top of the security rules (`CloudCommandValidator`,
 `AssistantCommandValidator`, `AssistantPackages`, `AssistantRateLimit`: pure
@@ -429,6 +485,10 @@ Kotlin, unit tested; `AssistantCommandProcessor` carries the decisions out):
   `name`, `store`, `courier`, `order_id`, `source_key` or `event_text` is refused.
   `event_at` must be within the last year and not more than a day ahead;
   `eta` from 30 days ago to a year ahead.
+- A price fills in what is missing, or corrects one on a package the assistant
+  added. Any other price came from AliExpress or the owner and is refused as
+  `price_locked`. A request with nothing but a price is also accepted for a
+  received package, so the statistics can be completed.
 - `package_id` must be the exact `id` from the snapshot. The phone never
   guesses a package.
 - Limit: 40 requests a day, 100 in the first 24 hours after "add packages" is
@@ -622,7 +682,8 @@ All calls go to one host and carry no `Authorization` header and no API key
 still has to be confirmed once the rules are published). `<LINK>` stands for
 `https://firestore.googleapis.com/v1/projects/<PROJECT_ID>/databases/(default)/documents/assistant_links/<KEY>`.
 
-1. Read: `GET <LINK>`. `fields.snapshot` is the summary and `fields.abilities`
+1. Read: `GET <LINK>` (with `mask.fieldPaths` to leave out the long
+   `snapshot.instructions`). `fields.snapshot` is the summary and `fields.abilities`
    says what is allowed right now. Values come in Firestore's typed form
    (`stringValue`, `integerValue`, `arrayValue`, `mapValue`...). Check
    `generated_at` before trusting the data. 404 means the key is gone.

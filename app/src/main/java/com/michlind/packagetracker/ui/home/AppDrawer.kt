@@ -54,6 +54,7 @@ import com.michlind.packagetracker.ui.components.AssistantMark
  *
  * @param assistantConnected null hides the Personal Assistant row (a build
  *   without the cloud settings has nothing to open).
+ * @param onSignIn null hides "Sign in": signed in already, or not known yet.
  */
 @Composable
 internal fun AppDrawerSheet(
@@ -63,7 +64,8 @@ internal fun AppDrawerSheet(
     onSort: () -> Unit,
     onStatistics: () -> Unit,
     onAssistant: () -> Unit,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    onSignIn: (() -> Unit)? = null
 ) {
     ModalDrawerSheet(modifier = Modifier.widthIn(max = 320.dp)) {
         Column(modifier = Modifier.fillMaxHeight()) {
@@ -74,6 +76,18 @@ internal fun AppDrawerSheet(
             ) {
                 DrawerHeader()
                 Spacer(Modifier.height(12.dp))
+                if (onSignIn != null) {
+                    NavigationDrawerItem(
+                        label = { Text(stringResource(R.string.sign_in_menu), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        // Google's own colours, so an image and not a tinted icon.
+                        icon = {
+                            Image(painterResource(R.drawable.ic_google_g), contentDescription = null, modifier = Modifier.size(24.dp))
+                        },
+                        selected = false,
+                        onClick = onSignIn,
+                        modifier = Modifier.padding(horizontal = 12.dp).heightIn(min = 52.dp)
+                    )
+                }
                 DrawerRow("Search", Icons.Outlined.Search, onSearch)
                 DrawerRow("Sort by", Icons.AutoMirrored.Outlined.Sort, onSort, trailing = sortLabel)
                 DrawerRow("Statistics", Icons.Outlined.BarChart, onStatistics)
@@ -143,6 +157,11 @@ private fun DrawerHeader() {
             // The launcher icon: its drawing sits in the middle of a larger
             // board, so it is drawn bigger than the circle that crops it.
             Box(modifier = Modifier.size(52.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_background),
+                    contentDescription = null,
+                    modifier = Modifier.requiredSize(84.dp)
+                )
                 Image(
                     painter = painterResource(R.drawable.ic_launcher_foreground),
                     contentDescription = null,

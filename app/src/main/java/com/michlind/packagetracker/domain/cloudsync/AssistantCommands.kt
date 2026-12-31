@@ -8,9 +8,11 @@ import com.michlind.packagetracker.domain.model.DestCarrierInfo
 import com.michlind.packagetracker.domain.model.PackageStatus
 import com.michlind.packagetracker.domain.model.TrackedPackage
 import com.michlind.packagetracker.domain.model.TrackingEvent
+import com.michlind.packagetracker.util.Money
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Currency
 import java.util.Locale
 
 /*
@@ -53,6 +55,9 @@ object AssistantDefaults {
     const val ASK_BEFORE_ADDING = false
 }
 
+/** What an order cost: [currency] is a three-letter code such as "ILS". */
+data class AssistantPrice(val amount: Double, val currency: String)
+
 /** A checked "add this package" request. Every text is already cleaned. */
 data class AddPackageRequest(
     val name: String,
@@ -67,7 +72,8 @@ data class AddPackageRequest(
     val eventAtMs: Long? = null,
     val etaMs: Long? = null,
     /** Where a picture of the product can be fetched. Checked when it is fetched. */
-    val imageUrl: String? = null
+    val imageUrl: String? = null,
+    val price: AssistantPrice? = null
 ) {
     /** Flat text form, stored while the request waits for approval. */
     fun toFields(): Map<String, String> = buildMap {
@@ -83,6 +89,10 @@ data class AddPackageRequest(
         eventAtMs?.let { put("event_at", it.toString()) }
         etaMs?.let { put("eta", it.toString()) }
         imageUrl?.let { put("image_url", it) }
+        price?.let {
+            put("price", it.amount.toString())
+            put("currency", it.currency)
+        }
     }
 
     companion object {
@@ -101,7 +111,9 @@ data class AddPackageRequest(
                 eventText = fields["event_text"],
                 eventAtMs = fields["event_at"]?.toLongOrNull(),
                 etaMs = fields["eta"]?.toLongOrNull(),
-                imageUrl = fields["image_url"]
+                imageUrl = fields["image_url"],
+                price = fields["price"]?.toDoubleOrNull()
+                    ?.let { amount -> fields["currency"]?.let { AssistantPrice(amount, it) } }
             )
         }
     }
@@ -118,7 +130,8 @@ data class UpdateTrackingRequest(
     val eventAtMs: Long? = null,
     val etaMs: Long? = null,
     /** Where a picture of the product can be fetched. Checked when it is fetched. */
-    val imageUrl: String? = null
+    val imageUrl: String? = null,
+    val price: AssistantPrice? = null
 )
 
 sealed interface AssistantDecision {
@@ -179,6 +192,8 @@ object AssistantCommandValidator {
 
     const val REASON_DUPLICATE = "duplicate"
     const val REASON_TRACKING_LOCKED = "tracking_locked"
+    /** AliExpress or the owner set that price. */
+    const val REASON_PRICE_LOCKED = "price_locked"
     const val REASON_PACKAGE_RECEIVED = "package_received"
     const val REASON_NOTHING_TO_CHANGE = "nothing_to_change"
     const val REASON_INVALID_NAME = "invalid_name"
@@ -192,6 +207,8 @@ object AssistantCommandValidator {
     const val REASON_INVALID_EVENT_TEXT = "invalid_event_text"
     const val REASON_INVALID_EVENT_AT = "invalid_event_at"
     const val REASON_INVALID_ETA = "invalid_eta"
+    const val REASON_INVALID_PRICE = "invalid_price"
+    const val REASON_INVALID_CURRENCY = "invalid_currency"
     /** The owner declined it in the approval list. */
     const val REASON_DECLINED = "declined"
 
@@ -200,6 +217,8 @@ object AssistantCommandValidator {
     const val MAX_SOURCE_KEY = 120
     const val MAX_SHORT_TEXT = 60
     const val MAX_EVENT_TEXT = 200
+    /** No order costs more, in any currency; a bigger number is a mistake. */
+    const val MAX_PRICE = 10_000_000.0
 
     private const val DAY_MS = 24L * 60 * 60 * 1000
     /** An update older than a year is not news; one from the future is a mistake. */
@@ -223,6 +242,7 @@ object AssistantCommandValidator {
 
     private val PACKAGE_ID = Regex("^[0-9]{1,18}$")
     private const val MAX_IMAGE_URL = 1000
+    private val CURRENCY = Regex("^[A-Z]{3}$")
 
     fun validate(command: CloudCommand, context: AssistantContext): AssistantDecision {
         val ability = when (command.type) {
@@ -273,7 +293,8 @@ object AssistantCommandValidator {
             eventText = fields.eventText,
             eventAtMs = fields.eventAtMs,
             etaMs = fields.etaMs,
-            imageUrl = imageUrl(command)
+            imageUrl = imageUrl(command),
+            price = fields.price
         )
         return checkAdd(request, context)
     }
@@ -315,7 +336,10 @@ object AssistantCommandValidator {
         }
         val pkg = context.packages.firstOrNull { it.id == rawId.toLong() }
             ?: return AssistantDecision.Reject(CloudCommandValidator.REASON_UNKNOWN_PACKAGE)
-        if (pkg.isReceived) return AssistantDecision.Reject(REASON_PACKAGE_RECEIVED)
+        // A received package is finished, but what it cost may still be added.
+        val onlyPrice = fields.price != null && fields.copy(price = null, eventAtMs = null) == NO_FIELDS &&
+            imageUrl(command) == null
+        if (pkg.isReceived && !onlyPrice) return AssistantDecision.Reject(REASON_PACKAGE_RECEIVED)
 
         // Saying again what is already there changes nothing.
         val tracking = fields.tracking?.takeUnless { it.equals(pkg.trackingNumber, ignoreCase = true) }
@@ -324,6 +348,13 @@ object AssistantCommandValidator {
         if (tracking != null && isFromAliExpress(pkg)) {
             // AliExpress owns that number; the import keeps it right.
             return AssistantDecision.Reject(REASON_TRACKING_LOCKED)
+        }
+        val price = fields.price?.takeUnless {
+            it.amount == pkg.priceAmount && it.currency == Money.canonical(pkg.priceCurrency)
+        }
+        if (price != null && pkg.priceAmount != null && !pkg.isFromAssistant) {
+            // It came from AliExpress, or the owner typed it.
+            return AssistantDecision.Reject(REASON_PRICE_LOCKED)
         }
         ownerOfNumber(listOfNotNull(tracking, localTracking), context.packages, exceptId = pkg.id)?.let {
             return AssistantDecision.Reject(REASON_DUPLICATE, it.id)
@@ -337,11 +368,12 @@ object AssistantCommandValidator {
             eventText = fields.eventText,
             eventAtMs = fields.eventAtMs,
             etaMs = fields.etaMs?.takeUnless { it == pkg.estimatedDeliveryTime },
-            imageUrl = imageUrl(command)
+            imageUrl = imageUrl(command),
+            price = price
         )
         val changesSomething = request.tracking != null || request.localTracking != null ||
             request.courier != null || request.status != null || request.eventText != null ||
-            request.etaMs != null || request.imageUrl != null
+            request.etaMs != null || request.imageUrl != null || request.price != null
         if (!changesSomething) return AssistantDecision.Reject(REASON_NOTHING_TO_CHANGE)
         return AssistantDecision.Update(request, pkg)
     }
@@ -357,9 +389,12 @@ object AssistantCommandValidator {
             val status: PackageStatus?,
             val eventText: String?,
             val eventAtMs: Long?,
-            val etaMs: Long?
+            val etaMs: Long?,
+            val price: AssistantPrice?
         ) : Fields
     }
+
+    private val NO_FIELDS = Fields.Ok(null, null, null, null, null, null, null, null)
 
     private sealed interface Text {
         data object Bad : Text
@@ -397,8 +432,23 @@ object AssistantCommandValidator {
         if (eta != null && eta !in (nowMs - ETA_MAX_AGE_MS)..(nowMs + ETA_MAX_AHEAD_MS)) {
             return Fields.Bad(REASON_INVALID_ETA)
         }
-        return Fields.Ok(tracking, localTracking, courier, status, eventText, eventAt, eta)
+        // A price sent as text counts as wrong, not as missing. The amount and
+        // its currency only mean something together.
+        val rawPrice = command.numbers["price"]
+        val rawCurrency = command.text["currency"]?.trim()
+        val price = if (rawPrice == null && rawCurrency == null && "price" !in command.text) null else {
+            val amount = rawPrice?.takeIf { it > 0.0 && it <= MAX_PRICE }
+                ?.let { Math.round(it * 100) / 100.0 }
+                ?.takeIf { it > 0.0 }
+                ?: return Fields.Bad(REASON_INVALID_PRICE)
+            val currency = rawCurrency?.takeIf(::isCurrency) ?: return Fields.Bad(REASON_INVALID_CURRENCY)
+            AssistantPrice(amount, currency)
+        }
+        return Fields.Ok(tracking, localTracking, courier, status, eventText, eventAt, eta, price)
     }
+
+    private fun isCurrency(code: String): Boolean =
+        CURRENCY.matches(code) && runCatching { Currency.getInstance(code) }.isSuccess
 
     /**
      * The picture address as it was sent. A bad one never rejects the
@@ -589,7 +639,9 @@ object AssistantPackages {
             localTrackingNumber = request.localTracking,
             storeName = request.store,
             assistantEvents = listOf(first),
-            orderNumber = request.orderId
+            orderNumber = request.orderId,
+            priceAmount = request.price?.amount,
+            priceCurrency = request.price?.currency
         )
     }
 
@@ -604,12 +656,15 @@ object AssistantPackages {
         nowMs: Long,
         zone: ZoneId = ZoneId.systemDefault()
     ): TrackedPackage {
+        val priced = request.price?.let { pkg.copy(priceAmount = it.amount, priceCurrency = it.currency) } ?: pkg
+        // A price alone changes nothing about where the package is.
+        if (request == UpdateTrackingRequest(request.packageId, price = request.price)) return priced
         val reported = if (request.status != null || request.eventText != null) {
             event(request.status, request.eventText, request.eventAtMs, nowMs, zone)
         } else null
         val trackingChanged = request.tracking != null
         val assistantEvents = (listOfNotNull(reported) + pkg.assistantEvents).sortedByDescending { it.time }
-        return withShownStatus(pkg.copy(
+        return withShownStatus(priced.copy(
             trackingNumber = request.tracking ?: pkg.trackingNumber,
             localTrackingNumber = request.localTracking ?: pkg.localTrackingNumber,
             destCarrier = request.courier?.let { name ->
@@ -634,6 +689,7 @@ object AssistantPackages {
         put(KEY_STATUS, pkg.status.name)
         put(KEY_STATUS_DESCRIPTION, pkg.statusDescription)
         put(KEY_ETA, pkg.estimatedDeliveryTime?.toString().orEmpty())
+        put(KEY_PRICE, pkg.priceAmount?.let { "$it ${pkg.priceCurrency.orEmpty()}" }.orEmpty())
         put(KEY_EVENTS, pkg.assistantEvents.joinToString(EVENT_SEPARATOR) { eventId(it) })
     }
 
@@ -651,6 +707,8 @@ object AssistantPackages {
         val assistantEvents = current.assistantEvents.filterNot { eventId(it) in added }
         val trackingBack = restore(KEY_TRACKING)
         val courierBack = restore(KEY_COURIER)
+        val priceBack = restore(KEY_PRICE)
+        val oldPrice = before[KEY_PRICE].orEmpty()
         val restored = current.copy(
             trackingNumber = if (trackingBack) before[KEY_TRACKING].orEmpty() else current.trackingNumber,
             localTrackingNumber = if (restore(KEY_LOCAL_TRACKING)) before[KEY_LOCAL_TRACKING]?.ifEmpty { null }
@@ -665,6 +723,8 @@ object AssistantPackages {
             else current.statusDescription,
             estimatedDeliveryTime = if (restore(KEY_ETA)) before[KEY_ETA]?.toLongOrNull()
             else current.estimatedDeliveryTime,
+            priceAmount = if (priceBack) oldPrice.substringBefore(' ').toDoubleOrNull() else current.priceAmount,
+            priceCurrency = if (priceBack) oldPrice.substringAfter(' ', "").ifEmpty { null } else current.priceCurrency,
             assistantEvents = assistantEvents,
             lastEvent = (current.events + assistantEvents).maxByOrNull { it.time },
             lastUpdated = if (trackingBack) 0L else current.lastUpdated
@@ -716,6 +776,7 @@ object AssistantPackages {
     const val KEY_STATUS = "status"
     const val KEY_STATUS_DESCRIPTION = "status_description"
     const val KEY_ETA = "eta"
+    const val KEY_PRICE = "price"
     const val KEY_EVENTS = "events"
     const val EVENT_SEPARATOR = "\u001F"
     private const val RECEIVED_SLACK_MS = 2_000L

@@ -93,6 +93,7 @@ fun SettingsScreen(
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsStateWithLifecycle()
     val syncOnResumeEnabled by viewModel.syncOnResumeEnabled.collectAsStateWithLifecycle()
     val combinedCardsOpen by viewModel.combinedCardsOpen.collectAsStateWithLifecycle()
+    val manualAddShown by viewModel.manualAddShown.collectAsStateWithLifecycle()
     // Debug builds only: looking at the list here does not mark it as seen.
     var showChangelog by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     if (BuildConfig.DEBUG && showChangelog) {
@@ -188,7 +189,7 @@ fun SettingsScreen(
             title = { Text("Permission needed") },
             text = {
                 Text(
-                    "Android needs your OK before AliTrack can install updates. " +
+                    "Android needs your OK before Boxi can install updates. " +
                         "Tap Open Settings, enable \"Allow from this source\", " +
                         "then come back and tap Update again."
                 )
@@ -265,7 +266,7 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyLarge
                     )
                     Text(
-                        text = "Notify me when a package's tracking status changes.",
+                        text = "Notify me when a package's tracking status changes, and when it has been waiting at the pickup point for 3 days and for 7 days. Also shortly before AliExpress buyer protection ends.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
                     )
@@ -322,87 +323,27 @@ fun SettingsScreen(
                 onChange = { viewModel.setCombinedCardsOpen(it) }
             )
 
-            if (BuildConfig.DEBUG) {
-                Spacer(Modifier.height(12.dp))
-                androidx.compose.material3.OutlinedButton(onClick = { showChangelog = true }) {
-                    Text("Show changelog")
-                }
-                Text(
-                    text = "Debug: opens the What's New list of this build.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-                )
-            }
-
-            if (BuildConfig.DEBUG) {
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Mock tracking responses",
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        Text(
-                            text = "Debug: synthesize random Cainiao responses " +
-                                "instead of hitting the real API. Use this to " +
-                                "exercise the UI without triggering the CAPTCHA.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-                        )
-                    }
-                    Spacer(Modifier.size(16.dp))
-                    Switch(
-                        checked = mockTrackingEnabled,
-                        onCheckedChange = { viewModel.setMockTrackingEnabled(it) }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Add packages by hand",
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Text(
+                        text = "Show the + button on the main screen.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
                     )
                 }
-
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { viewModel.seedMockPackages() }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Add mock packages",
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        Text(
-                            text = "Debug: insert ~12 fake packages (to-ship, " +
-                                "in-transit, a combined group, received) for " +
-                                "testing tabs, search, sort and grouping.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { viewModel.removeMockPackages() }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Remove mock packages",
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        Text(
-                            text = "Debug: delete every package whose name " +
-                                "starts with \"Mock — \" or tracking number " +
-                                "starts with MOCK.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-                        )
-                    }
-                }
+                Spacer(Modifier.size(16.dp))
+                Switch(
+                    checked = manualAddShown,
+                    onCheckedChange = { viewModel.setManualAddShown(it) }
+                )
             }
 
             Spacer(Modifier.height(16.dp))
@@ -520,6 +461,92 @@ fun SettingsScreen(
                 onOpenHelper = { viewModel.openSmsHelper() },
                 onInstallPlugin = { viewModel.installSmsPlugin() }
             )
+
+            if (BuildConfig.DEBUG) {
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(16.dp))
+
+                SectionTitle("Debug")
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.material3.OutlinedButton(onClick = { showChangelog = true }) {
+                    Text("Show changelog")
+                }
+                Text(
+                    text = "Opens the What's New list of this build.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                )
+
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Mock tracking responses",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Text(
+                            text = "Synthesize random Cainiao responses " +
+                                "instead of hitting the real API. Use this to " +
+                                "exercise the UI without triggering the CAPTCHA.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                        )
+                    }
+                    Spacer(Modifier.size(16.dp))
+                    Switch(
+                        checked = mockTrackingEnabled,
+                        onCheckedChange = { viewModel.setMockTrackingEnabled(it) }
+                    )
+                }
+
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.seedMockPackages() }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Add mock packages",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Text(
+                            text = "Insert ~12 fake packages (to-ship, " +
+                                "in-transit, a combined group, received) for " +
+                                "testing tabs, search, sort and grouping.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.removeMockPackages() }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Remove mock packages",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Text(
+                            text = "Delete every package whose name " +
+                                "starts with \"Mock — \" or tracking number " +
+                                "starts with MOCK.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -564,15 +591,15 @@ private fun SmsHelperSection(
                 "The plugin is installed but hasn't been given access to your " +
                     "messages yet. Open it and tap Grant SMS access."
             SmsPluginState.NOT_INSTALLED ->
-                "AliTrack can show the delivery messages your couriers send, " +
+                "Boxi can show the delivery messages your couriers send, " +
                     "matched to the right parcel.\n\n" +
                     "Android won't let an app that's installed outside the Play " +
                     "Store read messages — the install is blocked outright. So " +
                     "the message reading lives in a separate small app, " +
-                    "\"AliTrack SMS Plugin\" (59 KB). AliTrack can ask it for " +
+                    "\"Boxi SMS Plugin\" (59 KB). Boxi can ask it for " +
                     "delivery messages without ever touching your inbox " +
                     "itself.\n\n" +
-                    "Tap below and AliTrack will download and install it for " +
+                    "Tap below and Boxi will download and install it for " +
                     "you — Android will ask you to confirm. Afterwards, open " +
                     "the plugin once and allow SMS access.\n\n" +
                     "It's optional. Everything else works without it."

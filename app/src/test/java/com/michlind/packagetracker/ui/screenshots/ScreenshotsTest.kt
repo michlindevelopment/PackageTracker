@@ -236,7 +236,7 @@ class ScreenshotsTest {
     // --- The side menu -------------------------------------------------------
 
     @Composable
-    private fun Drawer() {
+    private fun Drawer(signedOut: Boolean = false) {
         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.32f))) {
             com.michlind.packagetracker.ui.home.AppDrawerContent(
                 currentSort = com.michlind.packagetracker.domain.model.SortMode.entries.first(),
@@ -246,10 +246,85 @@ class ScreenshotsTest {
                 onAssistant = {},
                 onSettings = {},
                 onClose = {},
-                assistantConnected = true
+                assistantConnected = !signedOut,
+                onSignIn = if (signedOut) ({}) else null
             )
         }
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    fun drawerSignedOut() {
+        shoot("drawer-signed-out-light", dark = false) { Drawer(signedOut = true) }
+        shoot("drawer-signed-out-dark", dark = true) { Drawer(signedOut = true) }
+    }
+
+    // --- Statistics -----------------------------------------------------------
+
+    @Test
+    @Config(qualifiers = "w411dp-h2400dp-xhdpi")
+    fun statistics() {
+        val state = com.michlind.packagetracker.ui.statistics.StatsUiState(
+            isLoading = false, totalCount = 103, receivedCount = 90, inProgressCount = 13, totalItems = 120, storeCount = 4,
+            statusCounts = listOf(PackageStatus.DELIVERED to 90, PackageStatus.IN_TRANSIT to 13),
+            currencyToken = "₪", pricedOrders = 95, spentTotal = 4210.5, spentThisMonth = 310.0, spentLastMonth = 250.0,
+            aliSpentTotal = 3010.5, aliSpentThisMonth = 110.0, otherSpentTotal = 1200.0, otherSpentThisMonth = 200.0,
+            otherUnpricedOrders = 8, ordersThisMonth = 6, averageOrderValue = 44.3,
+            topStores = listOf(
+                com.michlind.packagetracker.ui.statistics.StoreStat("AliExpress", com.michlind.packagetracker.domain.model.Store.ALIEXPRESS, 91, 3010.5),
+                com.michlind.packagetracker.ui.statistics.StoreStat("Amazon", com.michlind.packagetracker.domain.model.Store.AMAZON, 3, 900.0),
+                com.michlind.packagetracker.ui.statistics.StoreStat("KSP", com.michlind.packagetracker.domain.model.Store.KSP, 1, 300.0),
+                com.michlind.packagetracker.ui.statistics.StoreStat("Corner shop", null, 2, 0.0)
+            )
+        )
+        shoot("statistics-dark", dark = true) {
+            com.michlind.packagetracker.ui.statistics.StatisticsPage(state = state, onBack = {})
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h900dp-xhdpi")
+    fun statisticsMonthOpen() {
+        val names = listOf("Phone Case" to com.michlind.packagetracker.domain.model.Store.ALIEXPRESS, "Coffee Grinder" to com.michlind.packagetracker.domain.model.Store.AMAZON, "Wooden Toy" to null)
+        val state = com.michlind.packagetracker.ui.statistics.StatsUiState(
+            isLoading = false, totalCount = 3, currencyToken = "₪", pricedOrders = 2,
+            spentPerMonth = listOf("Jul", "Aug", "Sep", "Oct", "Nov", "Dec").mapIndexed { i, label ->
+                com.michlind.packagetracker.ui.statistics.SpendMonth(label, 80.0 + i * 40, names.map { (name, store) ->
+                    com.michlind.packagetracker.ui.statistics.MonthOrder(name, store?.displayName ?: "Corner Shop", store, if (store == null) null else 60.0 + i, "₪")
+                })
+            }
+        )
+        shoot("statistics-month-dark", dark = true) {
+            Column(Modifier.padding(16.dp)) { com.michlind.packagetracker.ui.statistics.SpentPerMonthCard(state, initiallyOpen = 1) }
+        }
+    }
+
+    // --- Google sign-in -----------------------------------------------------
+
+    @Composable
+    private fun SignIn(restored: Int? = null) = com.michlind.packagetracker.ui.signin.SignInPage(
+        signedIn = restored != null,
+        email = "someone@example.com",
+        result = restored?.let { com.michlind.packagetracker.data.cloudsync.SignInResult(it, backupRead = true) },
+        busy = false,
+        assistantConnected = false,
+        onSignIn = {}, onOpenAssistant = {}, onBack = {}
+    )
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    fun signInPage() {
+        shoot("sign-in-light", dark = false) { SignIn() }
+        shoot("sign-in-dark", dark = true) { SignIn() }
+        shoot("sign-in-done", dark = true) { SignIn(restored = 103) }
+        shoot("setup-without-sign-in", dark = true) {
+            AssistantOnboarding(ui(AssistantSetupStep.PERMISSIONS).copy(signedIn = true, signInSkipped = true), noActions)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi")
+    fun signInPageSmallScreenLargeFont() = shoot("sign-in-small-largefont", dark = false, fontScale = 1.5f) { SignIn() }
 
     private val drawerName get() = System.getenv("DRAWER_NAME") ?: "drawer"
 
@@ -298,6 +373,37 @@ class ScreenshotsTest {
     fun combinedDark() {
         fakePhotos()
         shoot("combined-packages-dark", dark = true, still = false) { CombinedCardsSample() }
+    }
+
+    // --- Store names, and the combined card next to a normal one -------------
+
+    @Composable
+    private fun StoreLineCards() {
+        val cardModifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+        fun ali(id: Long, name: String, photo: String) =
+            samplePackage(id = id, name = name, trackingNumber = "T$id", photoUri = photo).copy(externalOrderId = "ali:$id")
+        fun group(vararg items: com.michlind.packagetracker.domain.model.TrackedPackage) =
+            PackageGroup("G", items.map { it.copy(trackingNumber = "G") }, items.first().status, items.first().lastUpdated)
+        val ali = group(ali(2, "Phone case", "file:///dark.jpg"), ali(3, "Screen protector", "file:///green.jpg"))
+        val mixed = group(
+            ali(4, "Charging cable", "file:///red.jpg"),
+            assistantPackage(5, "Desk lamp", "file:///light.jpg").copy(storeName = "Amazon")
+        )
+        Column(modifier = Modifier.padding(vertical = 12.dp)) {
+            PackageCard(ali(1, "Bicycle light with a long name that needs two whole lines", "file:///red.jpg"), onClick = {}, modifier = cardModifier)
+            PackageGroupCard(group = ali, onPackageClick = {}, modifier = cardModifier, expanded = false, onToggleExpanded = {})
+            PackageCard(assistantPackage(6, "Coffee beans", "file:///dark.jpg").copy(storeName = "Amazon"), onClick = {}, modifier = cardModifier)
+            PackageCard(assistantPackage(7, "From a shop without an icon", "file:///light.jpg"), onClick = {}, modifier = cardModifier)
+            PackageGroupCard(group = mixed, onPackageClick = {}, modifier = cardModifier, onToggleExpanded = {})
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    fun storeLines() {
+        fakePhotos()
+        shoot("store-lines-light", dark = false, still = false) { StoreLineCards() }
+        shoot("store-lines-dark", dark = true, still = false) { StoreLineCards() }
     }
 
     @Test

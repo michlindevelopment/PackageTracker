@@ -15,6 +15,17 @@ class CloudSyncPolicyTest {
     }
 
     @Test
+    fun backsUpWithoutAnAssistantButNeverOverABackupItHasNotRead() {
+        fun backUp(signedIn: Boolean = true, enabled: Boolean = true, restored: Boolean = true, count: Int = 3) =
+            CloudSyncPolicy.shouldBackUp(signedIn, enabled, restored, count)
+        assertTrue(backUp())
+        assertFalse(backUp(signedIn = false))
+        assertFalse(backUp(enabled = false))
+        assertFalse(backUp(restored = false))
+        assertFalse(backUp(count = 0))
+    }
+
+    @Test
     fun readsTheCloudWheneverSignedIn() {
         assertTrue(CloudSyncPolicy.shouldReadCloud(signedIn = true))
         assertFalse(CloudSyncPolicy.shouldReadCloud(signedIn = false))

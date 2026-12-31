@@ -27,6 +27,7 @@ import com.michlind.packagetracker.ui.home.HomeScreen
 import com.michlind.packagetracker.ui.search.SearchScreen
 import com.michlind.packagetracker.ui.assistant.AssistantScreen
 import com.michlind.packagetracker.ui.settings.SettingsScreen
+import com.michlind.packagetracker.ui.signin.SignInScreen
 import com.michlind.packagetracker.ui.statistics.StatisticsScreen
 
 @Composable
@@ -104,6 +105,9 @@ fun AppNavigation(
                 onAssistantClick = {
                     navController.navigateFromUser(Screen.Assistant.route)
                 },
+                onSignInClick = {
+                    navController.navigateFromUser(Screen.SignIn.route)
+                },
                 onSignInToAliExpress = {
                     navController.navigateFromUser(Screen.AliLogin.route)
                 },
@@ -147,6 +151,20 @@ fun AppNavigation(
             AssistantScreen(
                 onBack = { navController.popBackStack() },
                 onOpenPackage = { id -> navController.navigate(Screen.Detail.createRoute(id)) }
+            )
+        }
+
+        composable(Screen.SignIn.route) {
+            SignInScreen(
+                onBack = { navController.popBackStack() },
+                onOpenAssistant = {
+                    // Back from the assistant leads home, not to a page that is done.
+                    if (navController.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) {
+                        navController.navigate(Screen.Assistant.route) {
+                            popUpTo(Screen.SignIn.route) { inclusive = true }
+                        }
+                    }
+                }
             )
         }
 

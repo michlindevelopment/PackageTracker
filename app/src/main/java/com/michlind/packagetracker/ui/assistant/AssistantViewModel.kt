@@ -51,6 +51,8 @@ class AssistantViewModel @Inject constructor(
             )
         }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val lastSyncedAt: StateFlow<Long> = prefs.lastSyncedAt
+    val backupEnabled: StateFlow<Boolean> = prefs.backupEnabled
+    val lastBackupAt: StateFlow<Long> = prefs.lastBackupAt
     val assistantConnected: StateFlow<Boolean> = prefs.assistantConnected
     /** The abilities that are switched on. */
     val abilities: StateFlow<Set<AssistantAbility>> = combine(
@@ -77,6 +79,8 @@ class AssistantViewModel @Inject constructor(
     }
 
     fun clearMessage() { _message.value = null }
+
+    fun setBackupEnabled(value: Boolean) = cloudSync.setBackupEnabled(value)
 
     /** [activityContext] must be the Activity: the account picker is shown over it. */
     fun signIn(activityContext: Context) {
@@ -188,7 +192,7 @@ class AssistantViewModel @Inject constructor(
     }
 
     /**
-     * Disconnects the assistant, which also stops uploading. With
+     * Disconnects the assistant; its summary is no longer uploaded. With
      * [deleteData] everything that was uploaded is deleted as well; that
      * deletion disconnects by itself, key first.
      */

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,7 +35,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,20 +47,25 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.michlind.packagetracker.domain.model.PackageStatus
+import com.michlind.packagetracker.ui.components.StoreIcon
 import com.michlind.packagetracker.ui.components.colorAndIcon
 import com.michlind.packagetracker.util.Money
 import kotlin.math.roundToInt
 
 private val MAX_BAR_HEIGHT = 96.dp
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StatisticsScreen(
     onBack: () -> Unit,
     viewModel: StatisticsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    StatisticsPage(state = state, onBack = onBack)
+}
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun StatisticsPage(state: StatsUiState, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -101,7 +109,6 @@ fun StatisticsScreen(
             SpentPerMonthCard(state)
             DeliveryTimeCard(state)
             DeliveredPerMonthCard(months = state.deliveredPerMonth)
-            WaitingCard(state)
             TopStoresCard(state)
             BiggestOrdersCard(state)
             StatusBreakdownCard(statusCounts = state.statusCounts)
@@ -242,6 +249,14 @@ private fun SpendingCard(state: StatsUiState) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
             Spacer(Modifier.height(14.dp))
 
+            SpendingSplitRow("AliExpress", state.aliSpentTotal, state.aliSpentThisMonth, token)
+            Spacer(Modifier.height(8.dp))
+            SpendingSplitRow("Other stores", state.otherSpentTotal, state.otherSpentThisMonth, token)
+
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+            Spacer(Modifier.height(14.dp))
+
             Row(modifier = Modifier.fillMaxWidth()) {
                 MiniStat(Money.format(state.spentTotal, token), "Total spent", Modifier.weight(1f))
                 MiniStat(Money.format(state.averageOrderValue, token), "Average order", Modifier.weight(1f))
@@ -256,6 +271,12 @@ private fun SpendingCard(state: StatsUiState) {
             val notes = buildList {
                 if (state.pricedOrders < state.totalCount) {
                     add("Based on ${state.pricedOrders} of ${state.totalCount} orders that have a price.")
+                }
+                if (state.otherUnpricedOrders > 0) {
+                    add(
+                        "${state.otherUnpricedOrders} order${if (state.otherUnpricedOrders == 1) "" else "s"} " +
+                            "from other stores ${if (state.otherUnpricedOrders == 1) "has" else "have"} no price."
+                    )
                 }
                 if (state.otherCurrencyOrders > 0) {
                     add(
@@ -272,6 +293,27 @@ private fun SpendingCard(state: StatsUiState) {
     }
 }
 
+// One side of the split: what was spent there, and how much of it this month.
+@Composable
+private fun SpendingSplitRow(label: String, total: Double, thisMonth: Double, token: String?) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f)
+        )
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = Money.format(total, token),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+            Muted("${Money.format(thisMonth, token)} this month")
+        }
+    }
+}
+
 // "+12% vs last month", "-30% vs last month", or why there's nothing to compare.
 private fun monthComparison(state: StatsUiState): String {
     val last = state.spentLastMonth
@@ -282,18 +324,27 @@ private fun monthComparison(state: StatsUiState): String {
 }
 
 @Composable
-private fun SpentPerMonthCard(state: StatsUiState) {
+internal fun SpentPerMonthCard(state: StatsUiState, initiallyOpen: Int = -1) {
     if (state.pricedOrders == 0) return
     // 6 months reads best; 12 shows the whole year.
     var months by rememberSaveable { mutableIntStateOf(6) }
     val shown = state.spentPerMonth.takeLast(months)
+    // Counted back from the current month, so it stays put when 6 becomes 12.
+    var openMonthsAgo by rememberSaveable { mutableIntStateOf(initiallyOpen) }
+    val openIndex = if (openMonthsAgo < 0) -1 else shown.lastIndex - openMonthsAgo
 
     BarChartCard(
         title = "Spent per month",
         labels = shown.map { it.label },
         values = shown.map { it.amount },
         valueLabel = { if (it > 0.0) Money.formatCompact(it) else "" },
-        subtitle = "By order date, in ${Money.symbolFor(state.currencyToken).ifBlank { "your currency" }}",
+        subtitle = "By order date, in ${Money.symbolFor(state.currencyToken).ifBlank { "your currency" }}. Tap a month to see its orders.",
+        selected = openIndex,
+        onSelect = { index ->
+            val monthsAgo = shown.lastIndex - index
+            openMonthsAgo = if (openMonthsAgo == monthsAgo) -1 else monthsAgo
+        },
+        footerContent = shown.getOrNull(openIndex)?.let { month -> { MonthOrders(month, state.currencyToken) } },
         headerContent = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
@@ -309,6 +360,52 @@ private fun SpentPerMonthCard(state: StatsUiState) {
             }
         }
     )
+}
+
+/** The orders of the tapped month, each with its store and price. */
+@Composable
+private fun MonthOrders(month: SpendMonth, token: String?) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "${month.label}  ·  ${month.orders.size} order${if (month.orders.size == 1) "" else "s"}",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = Money.format(month.amount, token),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        month.orders.forEach { order ->
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = order.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    order.storeName?.let { name ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            order.store?.let {
+                                StoreIcon(it, size = 14.dp)
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Muted(name)
+                        }
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                order.price?.let {
+                    Text(text = Money.format(it, order.currency), style = MaterialTheme.typography.bodyMedium)
+                } ?: Muted("No price")
+            }
+        }
+    }
 }
 
 // ─── Delivery ───────────────────────────────────────────────────────────────
@@ -337,7 +434,7 @@ private fun DeliveryTimeCard(state: StatsUiState) {
                     text = if (state.receivedCount == 0) {
                         "No delivered packages yet"
                     } else {
-                        "Not enough order dates yet. They fill in as your AliExpress orders sync."
+                        "Not enough data. This needs delivered packages with a known order date."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -384,41 +481,6 @@ private fun DeliveredPerMonthCard(months: List<MonthStat>) {
 private fun formatDays(days: Double): String =
     if (days % 1.0 == 0.0) "${days.toInt()}" else "$days"
 
-// ─── Still on the way ───────────────────────────────────────────────────────
-
-@Composable
-private fun WaitingCard(state: StatsUiState) {
-    val longest = state.longestWaiting ?: return
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            CardTitle("Still on the way")
-            Spacer(Modifier.height(12.dp))
-            Muted("Waiting the longest")
-            Text(
-                text = longest.name,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "${longest.days} day${if (longest.days == 1) "" else "s"} since you ordered it",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-            state.averageWaitingDays?.let { average ->
-                Spacer(Modifier.height(8.dp))
-                Muted("Open orders have waited ${formatDays(average)} days on average")
-            }
-        }
-    }
-}
-
 // ─── Stores and biggest orders ──────────────────────────────────────────────
 
 @Composable
@@ -442,6 +504,10 @@ private fun TopStoresCard(state: StatsUiState) {
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        store.store?.let {
+                            StoreIcon(it, size = 20.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
                         Text(
                             text = store.name,
                             style = MaterialTheme.typography.bodyMedium,
@@ -593,7 +659,8 @@ private fun ProportionBar(fraction: Float, color: Color) {
 
 /**
  * A titled column chart. The last bar (the current month) is drawn in the
- * strong colour and earlier ones softer, so "now" reads at a glance.
+ * strong colour and earlier ones softer, so "now" reads at a glance. With
+ * [onSelect] the columns can be tapped, and [selected] is the strong one.
  */
 @Composable
 private fun BarChartCard(
@@ -602,7 +669,10 @@ private fun BarChartCard(
     values: List<Double>,
     valueLabel: (Double) -> String,
     subtitle: String? = null,
-    headerContent: (@Composable () -> Unit)? = null
+    selected: Int = -1,
+    onSelect: ((Int) -> Unit)? = null,
+    headerContent: (@Composable () -> Unit)? = null,
+    footerContent: (@Composable () -> Unit)? = null
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -627,9 +697,19 @@ private fun BarChartCard(
             ) {
                 labels.forEachIndexed { index, label ->
                     val value = values.getOrElse(index) { 0.0 }
-                    val isLast = index == labels.lastIndex
+                    // The current month stands out, or the one that was tapped.
+                    val isStrong = index == if (selected >= 0) selected else labels.lastIndex
                     Column(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .then(
+                                if (onSelect == null) Modifier
+                                else Modifier.selectable(
+                                    selected = index == selected, role = Role.Button, onClick = { onSelect(index) }
+                                )
+                            )
+                            .padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
@@ -654,7 +734,7 @@ private fun BarChartCard(
                                 .background(
                                     color = when {
                                         value <= 0.0 -> MaterialTheme.colorScheme.surfaceVariant
-                                        isLast -> MaterialTheme.colorScheme.primary
+                                        isStrong -> MaterialTheme.colorScheme.primary
                                         else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
                                     },
                                     shape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)
@@ -673,6 +753,10 @@ private fun BarChartCard(
                         )
                     }
                 }
+            }
+            footerContent?.let {
+                Spacer(Modifier.height(12.dp))
+                it()
             }
         }
     }

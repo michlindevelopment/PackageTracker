@@ -60,13 +60,13 @@ class PluginActivity : Activity() {
         }
 
         root.addView(TextView(this).apply {
-            text = "AliTrack SMS Plugin"
+            text = "Boxi SMS Plugin"
             textSize = 22f
             gravity = Gravity.CENTER
         })
 
         root.addView(TextView(this).apply {
-            text = "This plugin lets AliTrack find delivery messages for your " +
+            text = "This plugin lets Boxi find delivery messages for your " +
                 "parcels. It has no other purpose and nothing else to show — " +
                 "you can leave it installed and forget about it."
             textSize = 15f
